@@ -1305,7 +1305,7 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListItems>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("moves a group member to Working only while it works and keeps the other rows in place", () => {
+  it("keeps a group and its rows in place while a member works and new members join", () => {
     const group = { id: "g", name: "Group" };
     const modelSelection = makeRawThreadShell({}).modelSelection;
     const member = (id: string, createdAt: string, input: Partial<EnvironmentThreadShell> = {}) =>
@@ -1334,20 +1334,16 @@ describe("Working section beta", () => {
       completedAt: status === "completed" ? NOW : null,
       assistantMessageId: null,
     });
-    const inWorking = { workingCount: 1, listed: ["origin", "remote", "newer", "older"] };
-    const inPlace = { workingCount: 0, listed: ["origin", "child", "remote", "newer", "older"] };
     const phases = [
-      { shell: { runtime: running, latestRun: run("running") }, expected: inWorking },
-      {
-        shell: { runtime: running, latestRun: run("running"), hasPendingApprovals: true },
-        expected: inPlace,
-      },
-      { shell: { runtime: running, latestRun: run("running") }, expected: inWorking },
-      { shell: { runtime: null, latestRun: run("completed") }, expected: inPlace },
+      { runtime: running, latestRun: run("running") },
+      { runtime: running, latestRun: run("running"), hasPendingApprovals: true },
+      { runtime: running, latestRun: run("running") },
+      { runtime: null, latestRun: run("completed") },
     ];
-    for (const { shell, expected } of phases) {
-      const layout = build({ threads: [older, { ...child, ...shell }, newer, remote, origin] });
-      expect({ workingCount: layout.workingCount, listed: ids(layout) }).toEqual(expected);
+    for (const phase of phases) {
+      const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
+      expect(layout.workingCount).toBe(0);
+      expect(ids(layout)).toEqual(["origin", "child", "remote", "newer", "older"]);
     }
     const listed = build({
       threads: [older, child, newer, remote, origin, member("latest", NOW)],

@@ -38,7 +38,7 @@
     "@betteroffice/xlsx": "0.7.1",
     "@breezystack/lamejs": "1.2.7",
     "@cursor/sdk": "1.7.0",
-    "@dotfiles/device": "github:dodongo/agent-device-mcp#54cac1e4796ac2c03a2dbfc84ae70cd248b466ee",
+    "@dotfiles/device": "github:dodongo/agent-device-mcp#eb716ac2c31b63a7e871a17b30594fa817f7538e",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",

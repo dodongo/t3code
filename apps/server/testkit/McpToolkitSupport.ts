@@ -42,6 +42,7 @@ import * as PeerForwarding from "../src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
 import * as PeerMcpClient from "../src/peer/PeerMcpClient.ts";
+import * as LaunchNotices from "../src/mcp/LaunchNotices.ts";
 import * as RemoteDelegation from "../src/peer/RemoteDelegation.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
@@ -152,6 +153,7 @@ const layerProjectOrchestration = Layer.mergeAll(
   ProjectSetupScriptRunner.layer,
   Layer.fresh(CompletionWatch.layer),
   Layer.fresh(RemoteDelegation.layer),
+  Layer.fresh(LaunchNotices.layer),
   Layer.fresh(ThreadHandoff.layer),
 ).pipe(
   Layer.provideMerge(ManagedProjectFolders.layer.pipe(Layer.provideMerge(layerWorkspaceServices))),

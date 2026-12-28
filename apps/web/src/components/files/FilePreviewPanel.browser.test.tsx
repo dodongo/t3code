@@ -312,6 +312,19 @@ function deepActiveElement() {
   return active;
 }
 
+async function selectSourceLines(root: ShadowRoot, from: number, keys: string) {
+  await userEvent.click(root.querySelector<HTMLElement>(`[data-line="${from}"]`)!);
+  await vi.waitFor(() => {
+    expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+    expect(root.querySelector("[data-caret]")).not.toBeNull();
+  });
+  // Anchor the selection at the start of the file regardless of the click column.
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}{ArrowUp}{/Meta}" : "{Control>}{Home}{/Control}",
+  );
+  await userEvent.keyboard(`{Shift>}${keys}{/Shift}`);
+}
+
 describe("source file focus", () => {
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
@@ -1335,18 +1348,6 @@ describe("rendered Markdown relative images", () => {
 });
 
 describe("source file highlight quoting", () => {
-  async function placeCaret(root: ShadowRoot, line: HTMLElement) {
-    const anchored = new Promise<void>((resolve) =>
-      document.addEventListener("selectionchange", () => resolve(), { once: true }),
-    );
-    await userEvent.click(line);
-    await anchored;
-    await vi.waitFor(() => {
-      expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
-    });
-  }
-
   it("quotes a multi-line highlighted selection into the composer and opens comment form from the floating toolbar", async () => {
     using _settings = setup();
     const style = document.createElement("style");
@@ -1382,10 +1383,7 @@ describe("source file highlight quoting", () => {
       expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
       return shadowRoot!;
     });
-    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
-    await placeCaret(root, firstLine);
-
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{/Shift}");
+    await selectSourceLines(root, 1, "{ArrowDown}{ArrowDown}{ArrowRight}");
     const quoteButton = await vi.waitFor(() => {
       const toolbar = document.querySelector("[data-file-selection-toolbar]");
       expect(toolbar).not.toBeNull();
@@ -1416,8 +1414,8 @@ describe("source file highlight quoting", () => {
     );
 
     // Highlight again and click Comment -> inline form exposes zero-note Quote action.
-    await placeCaret(root, firstLine);
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    // Start elsewhere so a fast second click cannot select a word as a double click.
+    await selectSourceLines(root, 2, "{ArrowDown}{ArrowRight}");
     const commentButton = await vi.waitFor(() => {
       const button = document.querySelector<HTMLButtonElement>(
         '[data-file-selection-toolbar] button[aria-label="Comment on selection"]',
@@ -1617,10 +1615,7 @@ describe("source file highlight quoting", () => {
       expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
       return shadowRoot!;
     });
-    const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
-    await placeCaret(root, firstLine);
-
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    await selectSourceLines(root, 1, "{ArrowDown}{ArrowRight}");
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );
@@ -1630,8 +1625,8 @@ describe("source file highlight quoting", () => {
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
 
-    await placeCaret(root, firstLine);
-    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+    // Start elsewhere so a fast second click cannot select a word as a double click.
+    await selectSourceLines(root, 2, "{ArrowDown}{ArrowRight}");
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );

@@ -9,16 +9,21 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
-  COMPACTION_SUGGESTION_MIN_TOKENS,
   isClaudeResumeCompactionQuestion,
+  resumeCompactionAvailableAtMs as resolveClaudeCompactionTime,
 } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 
-// Fallback TTL: Claude's 1h cache plus slack.
-const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
+export function resumeCompactionAvailableAtMs(
+  input: Parameters<typeof resolveClaudeCompactionTime>[0],
+): number | null {
+  return RESUME_COMPACTION_DRIVERS.has(input.provider ?? "")
+    ? resolveClaudeCompactionTime({ ...input, provider: "claudeAgent" })
+    : null;
+}
 
 // This fork answers these drivers' /compact with vcc, which makes no model call, so compacting a
 // stale thread before the next prompt costs nothing and saves re-reading the uncached history.
@@ -306,24 +311,6 @@ export function hasDismissedResumeCompaction(
         answer === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
     );
   });
-}
-
-export function resumeCompactionAvailableAtMs(input: {
-  readonly provider: string | null | undefined;
-  readonly usedTokens: number | null | undefined;
-  readonly updatedAt: string | null | undefined;
-  readonly promptCacheTtlMs?: number | undefined;
-}): number | null {
-  if (
-    !RESUME_COMPACTION_DRIVERS.has(input.provider ?? "") ||
-    (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
-  ) {
-    return null;
-  }
-
-  const updatedAt = Date.parse(input.updatedAt ?? "");
-  if (!Number.isFinite(updatedAt)) return null;
-  return updatedAt + (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS);
 }
 
 export function shouldOfferResumeCompaction(input: {

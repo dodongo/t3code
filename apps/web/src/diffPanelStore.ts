@@ -9,10 +9,10 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { withNewFilesFolded } from "./lib/diffCollapse";
-import { resolveStorage } from "./lib/storage";
+import { createTabMergedStorage } from "./lib/storage";
 
 export interface ToolCallDiffTarget {
   readonly threadId: ThreadId;
@@ -116,6 +116,17 @@ function withScope(
   };
 }
 
+const diffPanelStorage = createTabMergedStorage();
+
+/** Saves all of the thread's picks: a commit or base ref means nothing in another repository. */
+function setThread(
+  ref: ScopedThreadRef,
+  update: (state: DiffPanelStoreState) => Partial<DiffPanelStoreState>,
+): void {
+  diffPanelStorage.claim(scopedThreadKey(ref));
+  useDiffPanelStore.setState(update);
+}
+
 export const useDiffPanelStore = create<DiffPanelStoreState>()(
   persist(
     (set, get) => ({
@@ -123,11 +134,15 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       defaultScope: "branch",
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
-      selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
-      selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
-      setDefaultScope: (defaultScope) => set({ defaultScope }),
+      selectGitScope: (ref, scope) => setThread(ref, (state) => withScope(state, ref, scope)),
+      selectDefaultScope: (ref) =>
+        setThread(ref, (state) => withScope(state, ref, state.defaultScope)),
+      setDefaultScope: (defaultScope) => {
+        diffPanelStorage.claim("defaultScope");
+        set({ defaultScope });
+      },
       selectBranchBaseRef: (ref, baseRef) =>
-        set((state) => {
+        setThread(ref, (state) => {
           const threadKey = scopedThreadKey(ref);
           const normalizedBaseRef = normalizeBaseRef(baseRef);
           return {
@@ -142,14 +157,14 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           };
         }),
       selectToolCall: (ref, target) =>
-        set((state) => ({
+        setThread(ref, (state) => ({
           byThreadKey: {
             ...state.byThreadKey,
             [scopedThreadKey(ref)]: { kind: "tool-call", ...target },
           },
         })),
       selectTurn: (ref, turnId, filePath) =>
-        set((state) => {
+        setThread(ref, (state) => {
           const threadKey = scopedThreadKey(ref);
           const previous = state.byThreadKey[threadKey];
           // Git reports paths with their edge whitespace; only a blank one means no file.
@@ -173,7 +188,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           };
         }),
       selectTurnRepository: (ref, turnId, repository) =>
-        set((state) => {
+        setThread(ref, (state) => {
           const threadKey = scopedThreadKey(ref);
           const previous = state.byThreadKey[threadKey];
           return {
@@ -190,7 +205,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           };
         }),
       selectCommit: (ref, sha, repositoryPath) =>
-        set((state) => {
+        setThread(ref, (state) => {
           const threadKey = scopedThreadKey(ref);
           const baseRef = branchBaseRef(state, threadKey);
           return {
@@ -207,7 +222,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           };
         }),
       selectGitRepository: (ref, repositoryPath) =>
-        set((state) => ({
+        setThread(ref, (state) => ({
           gitRepositoryPathByThreadKey: withGitRepositoryPath(
             state.gitRepositoryPathByThreadKey,
             scopedThreadKey(ref),
@@ -227,18 +242,18 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           return;
         }
         if (latestTurnId === undefined) {
-          set(withScope(state, ref, state.defaultScope));
+          setThread(ref, () => withScope(state, ref, state.defaultScope));
           return;
         }
-        set({
+        setThread(ref, () => ({
           byThreadKey: {
             ...state.byThreadKey,
             [threadKey]: { ...previous, turnId: latestTurnId },
           },
-        });
+        }));
       },
       removeThread: (ref) =>
-        set((state) => {
+        setThread(ref, (state) => {
           const threadKey = scopedThreadKey(ref);
           if (
             !(threadKey in state.byThreadKey) &&
@@ -258,9 +273,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
     {
       name: "t3code:diff-panel-state:v1",
       version: 2,
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: diffPanelStorage,
       partialize: (state) => ({
         byThreadKey: state.byThreadKey,
         defaultScope: state.defaultScope,

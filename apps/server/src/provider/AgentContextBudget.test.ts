@@ -36,6 +36,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -314,6 +315,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,
   CompletionWatch.layer,
   RemoteDelegation.layer,
+  LaunchNotices.layer,
   ThreadHandoff.layer,
   HandoffImport.layer,
   ThreadIssueService.layer,

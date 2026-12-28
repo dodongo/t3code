@@ -25,7 +25,7 @@ import {
 type Diff = {
   readonly stdout: string;
   readonly stdoutTruncated: boolean;
-  readonly files: ReviewDiffFileStat[];
+  readonly files: ReadonlyArray<ReviewDiffFileStat>;
 };
 type ReadContents = (
   input: ReviewDiffFileContentsInput,

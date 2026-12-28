@@ -100,16 +100,39 @@ describe("searchSettings", () => {
   });
 
   it("finds settings by section heading without exposing hidden worktree settings", () => {
+    const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(searchSettings("confirmations").map((item) => item.id)).toEqual(
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
     expect(searchSettings("display").map((item) => item.id)).toEqual(
       expect.arrayContaining(["usage-limits-show-used", "language", "time-format"]),
     );
-    expect(searchSettings("opening threads").map((item) => item.id)).toEqual([
-      "open-threads-at-last-user-message",
-    ]);
-    expect(searchSettings("checkouts").map((item) => item.id)).toContain("project-overview");
+    expect(ids("updates")).toEqual(
+      expect.arrayContaining(["provider-update-checks", "continue-threads-after-server-update"]),
+    );
+    const german = (message: string | Msg) =>
+      mSource(message) === "Background activity" ? "Hintergrundaktivität" : mSource(message);
+    for (const query of ["Background activity", "Hintergrundaktivität"]) {
+      expect(searchSettings(query, undefined, german).map((item) => item.id)).toEqual([
+        "background-activity",
+        "keep-awake-while-agents-work",
+        "git-fetch-interval",
+      ]);
+    }
+    expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
+    expect(ids("checkouts")).toContain("project-overview");
+    expect(ids("browsing")).toEqual(
+      expect.arrayContaining([
+        "browser-profiles",
+        "browser-default-profile",
+        "browser-link-target",
+        "browser-auto-show-floating-preview",
+        "browser-search-engine",
+        "browser-default-viewport",
+        "browser-default-zoom",
+        "browser-default-appearance",
+      ]),
+    );
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {
