@@ -17,6 +17,8 @@ import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -173,12 +175,23 @@ const runCli = (args: ReadonlyArray<string>) =>
   );
 
 // A local RPC fixture, not provider data. All CLI parsing, transport and auth storage are real.
-const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "failure" = false) {
+const setupServer = Effect.fn(function* (
+  streamConfig: boolean | "empty" | "failure" | "delayed" = false,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const baseDir = yield* fs.makeTempDirectoryScoped();
   const requests: Array<typeof requestSchema.Type> = [];
   const sessions: Array<ReturnType<typeof decodeClaims>> = [];
+  const reply = Promise.withResolvers<() => void>();
+  let heartbeat = Promise.withResolvers<void>();
+  const advance = Effect.fn(function* (seconds: number) {
+    for (let elapsed = 0; elapsed < seconds; elapsed += 5) {
+      yield* TestClock.adjust("5 seconds");
+      yield* Effect.promise(() => heartbeat.promise);
+      heartbeat = Promise.withResolvers<void>();
+    }
+  });
   const server = yield* Effect.acquireRelease(
     Effect.promise(
       () =>
@@ -213,9 +226,14 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
         .includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY) ?? false;
     const payload = request.headers.authorization?.slice("Bearer ".length).split(".")[0] ?? "";
     sessions.push(decodeClaims(Buffer.from(payload, "base64url").toString("utf8")));
+    socket.on("pong", () => heartbeat.resolve());
     socket.on("message", (data) => {
       const request = decodeRequest(data.toString());
       requests.push(request);
+      if (request._tag === "Ping") {
+        socket.send(encodeJson({ _tag: "Pong" }));
+        socket.ping();
+      }
       if (request._tag !== "Request") return;
       if (streamConfig === "empty" || streamConfig === "failure") {
         socket.send(
@@ -242,7 +260,17 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
         );
         return;
       }
-      if (streamConfig) {
+      if (streamConfig === "delayed") {
+        reply.resolve(() =>
+          socket.send(
+            encodeJson({
+              _tag: "Exit",
+              requestId: request.id,
+              exit: { _tag: "Success", value: { providers: [] } },
+            }),
+          ),
+        );
+      } else if (streamConfig) {
         socket.send(
           encodeJson({
             _tag: "Chunk",
@@ -297,7 +325,7 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
       startedAt: summary.readAt,
     }),
   );
-  return { baseDir, requests, sessions };
+  return { baseDir, requests, sessions, advance, reply: Effect.promise(() => reply.promise) };
 });
 const decodeLimits = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -353,8 +381,13 @@ describe("t3 settings refresh-providers", () => {
 
   it.effect("waits for a full refresh using only orchestration read access", () =>
     Effect.gen(function* () {
-      const { baseDir, requests, sessions } = yield* setupServer();
-      yield* refresh(baseDir);
+      const { baseDir, requests, sessions, reply, advance } = yield* setupServer("delayed");
+      const running = yield* refresh(baseDir).pipe(Effect.forkScoped);
+      const respond = yield* reply;
+      yield* advance(45).pipe(Effect.raceFirst(Fiber.join(running)));
+      respond();
+      yield* Fiber.join(running);
+      assert.isAbove(sessions[0]!.exp - sessions[0]!.iat, 300_000);
       assert.deepEqual(
         sessions.map((session) => session.scopes),
         [[AuthOrchestrationReadScope]],
@@ -364,6 +397,24 @@ describe("t3 settings refresh-providers", () => {
         [{ tag: "server.refreshProviders", payload: { refreshModels: true, omitProviders: true } }],
       );
       assert.include((yield* TestConsole.logLines).join("\n"), "Refreshed");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("times out a stalled refresh and revokes the CLI session", () =>
+    Effect.gen(function* () {
+      const { baseDir, reply, sessions, advance } = yield* setupServer("delayed");
+      const running = yield* refresh(baseDir).pipe(Effect.result, Effect.forkScoped);
+      yield* reply;
+      yield* advance(295).pipe(Effect.raceFirst(Fiber.join(running)));
+      yield* TestClock.adjust("5 seconds");
+      const result = yield* Fiber.join(running);
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure")
+        assert.propertyVal(result.failure.cause, "_tag", "TimeoutError");
+      assert.isAtLeast(sessions[0]!.exp - sessions[0]!.iat, 330_000);
+      assert.notInclude((yield* TestConsole.logLines).join("\n"), "Refreshed");
+      yield* runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]);
+      assert.equal((yield* TestConsole.logLines).at(-1), "[]\n");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

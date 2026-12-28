@@ -12,6 +12,7 @@ import {
 import { CacheSavings } from "@t3tools/shared/usageMerge";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
@@ -150,6 +151,7 @@ const runUsage = Effect.fn("cli.usage")(
       {
         scope: name === "limits" ? AuthOrchestrationReadScope : AuthDiagnosticsReadScope,
         label: "t3 usage cli",
+        timeout: Duration.seconds(30),
       },
       (client) =>
         Effect.gen(function* () {

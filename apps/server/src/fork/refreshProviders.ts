@@ -1,6 +1,7 @@
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as CliError from "effect/cli/CliError";
@@ -19,7 +20,11 @@ export const refreshProvidersCommand = Command.make("refresh-providers", {
     Effect.fn("cli.settings.refreshProviders")(function* (flags) {
       const result = yield* withRunningServerRpc(
         flags,
-        { scope: AuthOrchestrationReadScope, label: "t3 settings refresh-providers" },
+        {
+          scope: AuthOrchestrationReadScope,
+          label: "t3 settings refresh-providers",
+          timeout: Duration.minutes(5),
+        },
         (client) =>
           client[WS_METHODS.serverRefreshProviders]({ refreshModels: true, omitProviders: true }),
       ).pipe(

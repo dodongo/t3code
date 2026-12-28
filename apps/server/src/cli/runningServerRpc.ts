@@ -28,6 +28,7 @@ export const withRunningServerRpc = Effect.fn("cli.withRunningServerRpc")(functi
   options: {
     readonly scope: typeof AuthOrchestrationReadScope | typeof AuthDiagnosticsReadScope;
     readonly label: string;
+    readonly timeout: Duration.Duration;
   },
   use: (
     client: RpcClient.FromGroup<typeof WsRpcGroup, RpcClientError.RpcClientError>,
@@ -51,7 +52,7 @@ export const withRunningServerRpc = Effect.fn("cli.withRunningServerRpc")(functi
         scopes: [options.scope],
         subject: "cli",
         label: options.label,
-        ttl: Duration.minutes(1),
+        ttl: Duration.sum(options.timeout, Duration.seconds(30)),
       }),
       (authSession) =>
         Effect.gen(function* () {
@@ -67,7 +68,7 @@ export const withRunningServerRpc = Effect.fn("cli.withRunningServerRpc")(functi
             Effect.flatMap(use),
             Effect.scoped,
             Effect.provide(protocolLayer),
-            Effect.timeout("30 seconds"),
+            Effect.timeout(options.timeout),
           );
         }),
       (session) => auth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
