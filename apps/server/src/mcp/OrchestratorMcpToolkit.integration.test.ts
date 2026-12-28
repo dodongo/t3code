@@ -36,7 +36,7 @@ import {
   materializeReplayTranscriptWorkspace,
 } from "@t3tools/provider-testing/replayTranscript";
 
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -195,7 +195,7 @@ describe("orchestrator MCP toolkit", () => {
   ])("reports $label child results", (testCase) =>
     Effect.gen(function* () {
       const { result, latestSummary, cancelQueued, cancelHeld, inheritContext } = testCase;
-      const cwd = yield* checkpointWorkspace("delegated-task-status");
+      const cwd = yield* ProviderReplayHarness.emptyWorkspace;
       const oldMessage = "x".repeat(80_000);
       const citation = serializeAssistantCitation({
         version: 1,
@@ -273,6 +273,8 @@ describe("orchestrator MCP toolkit", () => {
         // The transcript ends before the parent's wake, so wakes are dropped.
         {
           databaseLayer: layerDatabase,
+          workspace: cwd,
+          vcsProcessLayer: layerNoRepositoryGit,
           continuationRequests: Layer.succeed(
             ProviderContinuationRequests.ProviderContinuationRequests,
             { offer: () => Effect.void, take: Effect.never },
