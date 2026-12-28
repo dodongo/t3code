@@ -44,7 +44,7 @@ import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { readInitialBranchRefs } from "../../state/queries";
-import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
@@ -83,7 +83,6 @@ export function carryFanoutSelections(
   );
 }
 
-// The base a new worktree starts from follows the draft to another machine when it exists there.
 function worktreeBase(draft: DraftSessionState) {
   return !newWorktreesOff && draft.envMode === "worktree" && draft.worktreePath === null
     ? draft.branch
@@ -334,7 +333,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         !newWorktreesOff && (workspace.envMode ?? originalDraft.envMode) === "worktree";
       const branch =
         isWorktree && (moved || originalDraft.branch === null)
-          ? await readWorktreeBase(projectRef, originalDraft.branch)
+          ? ((await readWorktreeBase(projectRef, originalDraft.branch)) ??
+            worktreeBase(originalDraft))
           : moved
             ? null
             : originalDraft.branch;
@@ -596,10 +596,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const moved = changesProject(currentDraft, projectRef);
       const keptBase =
         moved &&
-        resolvedBase !== null &&
+        base !== null &&
         (workspace.envMode ?? currentDraft.envMode) === "worktree" &&
         worktreeBase(currentDraft) === base
-          ? { branch: resolvedBase }
+          ? { branch: resolvedBase ?? base }
           : {};
       carryFanoutSelections(currentDraft, target.environmentId);
       if (activeProjectIsScratch) {
