@@ -223,6 +223,10 @@ it.effect("offers and pins supported harness releases for all four stacks", () =
         `${command.join(" ")} ${driver} ${latest}`,
       );
     }
+    assert.deepStrictEqual(
+      yield* pins.stackReleases("/bin"),
+      Object.fromEntries(stacks.map(([driver, , , latest]) => [driver, latest])),
+    );
     yield* sweep;
     assert.isFalse(calls.some(([program]) => program === command[0]));
     yield* nextDay;
@@ -249,6 +253,8 @@ it.effect("keeps the last supported offer when a lookup fails but never installs
     const stale = pins.offer(snapshot, command);
     assert.deepStrictEqual(stale.versionAdvisory, initial.versionAdvisory);
     assert.isNull(yield* pins.stackLookup(snapshot.driver, command)!);
+    const error = yield* Effect.flip(pins.stackReleases("/bin"));
+    assert.include(error.message, "mise exit 1");
   }).pipe(Effect.provide(layer)),
 );
 

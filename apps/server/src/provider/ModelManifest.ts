@@ -205,11 +205,12 @@ const BundledOnlyModelManifest: ModelManifest["Service"] = {
 
 const layerBundledOnly = Layer.succeed(ModelManifest, BundledOnlyModelManifest);
 
-export const make = Effect.gen(function* () {
+export const makeWithSettings = Effect.fn("ModelManifest.makeWithSettings")(function* (
+  getSettings: ServerSettings.ServerSettingsService["Service"]["getSettings"],
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
-  const settingsService = yield* ServerSettings.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
   const serviceScope = yield* Effect.scope;
 
@@ -247,9 +248,7 @@ export const make = Effect.gen(function* () {
     if (!force && isWithin(fetchedAtMs, ttlMs)) return manifest;
     if (!force && isWithin(lastAttemptMs, MANIFEST_RETRY_MS)) return manifest;
 
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.catchCause(() => Effect.succeed(null)),
-    );
+    const settings = yield* getSettings.pipe(Effect.catchCause(() => Effect.succeed(null)));
     if (settings !== null && !settings.enableProviderUpdateChecks) return manifest;
 
     lastAttemptMs = now;
@@ -287,6 +286,9 @@ export const make = Effect.gen(function* () {
   });
 });
 
+export const make = ServerSettings.ServerSettingsService.pipe(
+  Effect.flatMap(({ getSettings }) => makeWithSettings(getSettings)),
+);
 export const layer = Layer.effect(ModelManifest, make);
 
 export const layerTest = Layer.suspend(() =>

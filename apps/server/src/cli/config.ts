@@ -520,6 +520,7 @@ export const resolveCliAuthConfig = (
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
   options?: {
     readonly quietLogs?: boolean;
+    readonly offline?: boolean;
     readonly prepareDirectories?: boolean;
     readonly stateDirName?: ServerConfig.DeriveServerPathsOptions["stateDirName"];
   },
@@ -527,7 +528,7 @@ export const resolveCliAuthConfig = (
   const resolved = resolveServerConfig(
     {
       mode: Option.none(),
-      port: Option.none(),
+      port: options?.offline ? Option.some(ServerConfig.DEFAULT_PORT) : Option.none(),
       host: Option.none(),
       baseDir: flags.baseDir,
       cwd: Option.none(),

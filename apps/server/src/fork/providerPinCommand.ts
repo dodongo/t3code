@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   createProviderVersionAdvisory,
@@ -11,8 +12,13 @@ import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as ModelManifest from "../provider/ModelManifest.ts";
+
+class StackReleaseError extends Schema.TaggedError<StackReleaseError>()("StackReleaseError", {
+  message: Schema.String,
+}) {}
 
 const stackTools = new Map([
   ["claudeAgent", "claude"],
@@ -52,8 +58,12 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
   const stackLookup = (driver: ServerProvider["driver"], command: ReadonlyArray<string>) => {
     const source = stackSource(driver, command);
     if (!source) return undefined;
-    const { cwd, tool } = source;
-    return runner
+    return lookup(driver, source.cwd, source.tool).pipe(
+      Effect.catch((error) => Effect.logWarning(error.message).pipe(Effect.as(null))),
+    );
+  };
+  const lookup = (driver: ServerProvider["driver"], cwd: string, tool: string) =>
+    runner
       .run({
         command: path.join(cwd, "mise"),
         args: ["ls-remote", tool],
@@ -62,10 +72,18 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
         timeout: "20 seconds",
       })
       .pipe(
+        Effect.mapError(
+          (error) =>
+            new StackReleaseError({
+              message: `Stack release lookup failed for ${driver}: ${error.message}`,
+            }),
+        ),
         Effect.flatMap(({ code, stdout, stdoutTruncated, stdoutInvalidUtf8 }) => {
           if (code !== 0 || stdoutTruncated || stdoutInvalidUtf8)
-            return Effect.logWarning("Incomplete stack release list", { driver, code }).pipe(
-              Effect.as(null),
+            return Effect.fail(
+              new StackReleaseError({
+                message: `Incomplete stack release list for ${driver} (mise exit ${code})`,
+              }),
             );
           const releases = stdout
             .split(/\r?\n/)
@@ -81,15 +99,27 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
               ) ?? null,
           );
         }),
-        Effect.catch((error) =>
-          Effect.logWarning("Stack release lookup failed", { driver, detail: error.message }).pipe(
-            Effect.as(null),
-          ),
-        ),
       );
-  };
   return {
     stackLookup,
+    stackReleases: Effect.fn("stackReleases")(function* (bin: string) {
+      yield* manifest.refreshOnDemand;
+      const releases = yield* Effect.forEach(
+        stackTools,
+        ([driver, tool]) =>
+          lookup(ProviderDriverKind.make(driver), bin, tool).pipe(
+            Effect.flatMap((version) =>
+              version === null
+                ? Effect.fail(
+                    new StackReleaseError({ message: `No supported release found for ${driver}` }),
+                  )
+                : Effect.succeed([driver, version] as const),
+            ),
+          ),
+        { concurrency: 4 },
+      );
+      return Object.fromEntries(releases);
+    }),
     capabilities: (
       source: ProviderMaintenanceCapabilities,
       command: ReadonlyArray<string>,
