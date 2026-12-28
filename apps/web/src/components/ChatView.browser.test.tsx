@@ -1841,66 +1841,75 @@ vi.mock(import("~/components/ChatView.logic"), async (original) => {
   return { ...logic, deriveTimelineWorking: vi.fn(logic.deriveTimelineWorking) };
 });
 
-it("a tool call's start and finish reach the timeline without rendering the chat screen", async () => {
-  const history = threadWithHistory("tools", 1);
-  const run = { ...history.runs[0]!, status: "running" as const, completedAt: null };
-  const thread = {
-    ...history,
-    runs: [run],
-    pendingBackgroundTasks: [
-      {
-        kind: "monitor" as const,
-        taskId: "pull-request-watch:github.com/example/repo#1",
-        description: "Watching pull request #1",
-      },
-    ],
-  };
-  using _environment = installFakeEnvironment([thread]);
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
-  await expect.element(page.getByText(/Watching pull request #1/)).toBeVisible();
-  const command = (id: string, ordinal: number, status: "running" | "completed") =>
-    pushThreadEvent({
-      id: EventId.make(`event-${id}-${status}`),
-      type: "turn-item.updated",
-      threadId: thread.id,
-      occurredAt: thread.items[0]!.updatedAt,
-      payload: {
-        ...thread.items[0]!,
-        id: TurnItemId.make(id),
-        ordinal,
-        status,
-        completedAt: status === "completed" ? thread.items[0]!.updatedAt : null,
-        type: "command_execution",
-        input: id === "warm-up" ? "pwd" : `ls ${id}`,
-        output: "",
-        exitCode: status === "completed" ? 0 : null,
-      } as never,
-    } as never);
+it.each(["running", "completed"] as const)(
+  "a tool call's start and finish reach the timeline without rendering the chat screen (%s run)",
+  async (status) => {
+    const history = threadWithHistory("tools", 1);
+    const run =
+      status === "running" ? { ...history.runs[0]!, status, completedAt: null } : history.runs[0]!;
+    const thread = {
+      ...history,
+      runs: [run],
+      pendingBackgroundTasks: [
+        {
+          kind: "monitor" as const,
+          taskId: "pull-request-watch:github.com/example/repo#1",
+          description: "Watching pull request #1",
+        },
+      ],
+    };
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    const stop = page.getByRole("button", { name: "Stop generation" });
+    if (status === "running") await expect.element(stop).toBeVisible();
+    else await expect.element(stop).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Watching pull request #1/)).toBeVisible();
+    const command = (id: string, ordinal: number, status: "running" | "completed") =>
+      pushThreadEvent({
+        id: EventId.make(`event-${id}-${status}`),
+        type: "turn-item.updated",
+        threadId: thread.id,
+        occurredAt: thread.items[0]!.updatedAt,
+        payload: {
+          ...thread.items[0]!,
+          id: TurnItemId.make(id),
+          ordinal,
+          status,
+          completedAt: status === "completed" ? thread.items[0]!.updatedAt : null,
+          type: "command_execution",
+          input: id === "warm-up" ? "pwd" : `ls ${id}`,
+          output: "",
+          exitCode: status === "completed" ? 0 : null,
+        } as never,
+      } as never);
 
-  const delivered = () =>
-    appAtomRegistry
-      .get(
-        environmentThreadDetails.quietVisibleTurnItemsAtom(
-          scopeThreadRef(ENVIRONMENT_ID, thread.id),
-        ),
-      )
-      .map((row) => [row.item.id, row.item.status]);
-  // The first tool row releases what the open thread still holds; the count starts after it.
-  command("warm-up", 2, "running");
-  command("warm-up", 2, "completed");
-  await vi.waitFor(() => expect(delivered()).toContainEqual(["warm-up", "completed"]));
-  const renders = vi.mocked(deriveTimelineWorking);
-  renders.mockClear();
+    const delivered = () =>
+      appAtomRegistry
+        .get(
+          environmentThreadDetails.quietVisibleTurnItemsAtom(
+            scopeThreadRef(ENVIRONMENT_ID, thread.id),
+          ),
+        )
+        .map((row) => [row.item.id, row.item.status]);
+    // The first tool row releases what the open thread still holds; the count starts after it.
+    command("warm-up", 2, "running");
+    command("warm-up", 2, "completed");
+    await vi.waitFor(() => expect(delivered()).toContainEqual(["warm-up", "completed"]));
+    if (status === "completed") await page.getByRole("button", { name: /Worked for/ }).click();
+    const renders = vi.mocked(deriveTimelineWorking);
+    renders.mockClear();
 
-  for (const [index, id] of ["first", "second"].entries()) {
-    command(id, index + 3, "running");
-    command(id, index + 3, "completed");
-  }
-  await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
-  await expect.element(page.getByText("Ran ls")).toBeVisible();
-  expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
-});
+    for (const [index, id] of ["first", "second"].entries()) {
+      command(id, index + 3, "running");
+      command(id, index + 3, "completed");
+    }
+    await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
+    await expect
+      .element(page.getByText(status === "running" ? "Ran ls" : "Ran 3 commands"))
+      .toBeVisible();
+    expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
+  },
+);
 it("drops the compact offer on a cold Claude thread while /clear is armed", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);

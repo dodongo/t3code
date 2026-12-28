@@ -30,6 +30,7 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   backgroundWorkHoldsCompletion,
+  codemodeTaskId,
   derivePendingBackgroundWork,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -998,11 +999,19 @@ export function makeBackgroundWorkTurnItemsSelector(
 ) {
   if (tasks.length === 0) return noBackgroundWorkItems;
   const itemKeys = new Set<string>();
+  const codemodeIds = new Set<string>();
   const subagentIds = new Set<string>();
   for (const task of tasks) {
     itemKeys.add(task.nativeItemId ?? task.taskId);
     if (task.itemId !== undefined) itemKeys.add(task.itemId);
     else subagentIds.add(task.taskId);
+    if (
+      task.kind === "background_task" &&
+      !task.itemId &&
+      !task.nativeItemId &&
+      task.taskId.startsWith("codemode-")
+    )
+      codemodeIds.add(task.taskId);
   }
 
   let previous: ThreadStructure["turnItems"] | undefined;
@@ -1016,6 +1025,7 @@ export function makeBackgroundWorkTurnItemsSelector(
           (item) =>
             itemKeys.has(item.id) ||
             (item.nativeItemRef?.nativeId != null && itemKeys.has(item.nativeItemRef.nativeId)) ||
+            (codemodeIds.size > 0 && codemodeIds.has(codemodeTaskId(item) ?? "")) ||
             (item.type === "subagent" && subagentIds.has(item.subagentId)),
         ) ?? [];
     }

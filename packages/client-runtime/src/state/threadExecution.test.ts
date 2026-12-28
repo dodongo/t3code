@@ -34,6 +34,7 @@ import {
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
+  makeBackgroundWorkTurnItemsSelector,
 } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
@@ -523,6 +524,20 @@ describe("deriveThreadPendingBackgroundTasks", () => {
   });
   const projection = (overrides: object) =>
     ({ ...v2Projection, ...overrides }) as unknown as typeof v2Projection;
+
+  it("selects a Codemode call by its returned task id, without unrelated tools", () => {
+    const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
+    const select = makeBackgroundWorkTurnItemsSelector([{ kind: "background_task", taskId }]);
+    const call = {
+      ...itemOf(1, "dynamic_tool", "call", ""),
+      status: "completed",
+      toolName: "codemode.codemode",
+      output: { codemodeTaskId: taskId },
+      outputOmitted: true,
+    };
+    const other = { ...call, id: TurnItemId.make("other"), toolName: "other" };
+    expect(select(projection({ turnItems: [call, other] }))).toEqual([call]);
+  });
 
   it("uses the shell's full roster when older subagent rows are outside loaded history", () => {
     const pendingBackgroundTasks = [

@@ -196,6 +196,7 @@ import {
   formatModelSelectionEffort,
   presentProviderStarting,
   pendingProviderStartup,
+  makeBackgroundWorkTurnItemsSelector,
   shellPendingBackgroundTasks,
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
@@ -435,7 +436,6 @@ import {
   useProject,
   useThreadOutline,
   useThreadNodes,
-  useQuietThreadProjection,
   useThreadStructureValue,
   useQuietThreadVisibleTurnItemsValue,
   useThreadUpdatedAt,
@@ -1942,20 +1942,15 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderThread,
   );
   const shellBackgroundTasks = shellPendingBackgroundTasks(serverThreadShell);
-  const activeBackgroundProjection =
-    useQuietThreadProjection(shellBackgroundTasks === null ? routeThreadDetailRef : null)
-      ?.projection ?? null;
   const { pending: pendingBackgroundTasks, visible: visibleBackgroundTasks } =
-    deriveThreadPendingBackgroundTasks(activeBackgroundProjection, serverThreadShell);
-  // The background work line shows each task's own item, so it follows the items while it shows.
-  const backgroundWorkTurnItems =
-    useQuietThreadProjection(
-      shellBackgroundTasks !== null && visibleBackgroundTasks.length > 0
-        ? routeThreadDetailRef
-        : null,
-    )?.projection.turnItems ??
-    activeBackgroundProjection?.turnItems ??
-    [];
+    useThreadStructureValue(
+      shellBackgroundTasks === null ? routeThreadDetailRef : null,
+      (projection) => deriveThreadPendingBackgroundTasks(projection, serverThreadShell),
+    );
+  const backgroundWorkTurnItems = useThreadStructureValue(
+    visibleBackgroundTasks.length > 0 ? routeThreadDetailRef : null,
+    makeBackgroundWorkTurnItemsSelector(visibleBackgroundTasks),
+  );
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;

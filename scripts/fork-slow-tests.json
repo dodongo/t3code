@@ -570,7 +570,7 @@
   },
   {
     "file": "apps/web/src/components/ChatView.browser.test.tsx",
-    "tests": []
+    "tests": ["a tool call's start and finish reach the timeline"]
   },
   {
     "file": "apps/web/src/components/ChatView.logic.browser.test.ts",
