@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -207,6 +208,7 @@ const cancelledItem = (
 
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
+  const codemode = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.codemodeTasks;
   const launches = yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -494,9 +496,14 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      const restartResults =
+        continueAfterRestart && unstartedRuns.length > 0
+          ? codemode?.restartResults(projection, pendingRuns, queuedMessages)
+          : undefined;
       const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter((run) => {
             if (run.status === "preparing") return false;
+            if (restartResults?.has(run.id)) return true;
             if (retryableMessageIds.has(run.userMessageId)) {
               // Only the first send, before even a speculative start that recovery rewound.
               return (
@@ -698,6 +705,7 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const resumingResults = resentRuns.some((run) => restartResults?.has(run.id));
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -707,6 +715,7 @@ export const make = Effect.gen(function* () {
           runs.push(run);
           continue;
         }
+        if (resumingResults && restartResults?.has(run.id)) continue;
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
         events.push({
           id: yield* allocateEventId(),

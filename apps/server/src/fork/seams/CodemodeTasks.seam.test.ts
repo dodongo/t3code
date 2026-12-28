@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EventId,
   MessageId,
   NodeId,
@@ -25,6 +26,9 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as TestClock from "effect/testing/TestClock";
 import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
 import { scope, threadId } from "../../mcp/toolkits/core.test-support.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as Recovery from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import { OrchestratorDispatchError } from "../../orchestration-v2/Orchestrator.ts";
@@ -197,45 +201,131 @@ const setup = ({ failures = 0, pausePublication = 0, instance = "codex-stack" } 
     };
   });
 
+const resultQueue = Effect.gen(function* () {
+  const context = yield* setup();
+  const { now, projections } = context;
+  const {
+    runs: [run],
+  } = yield* projections.getThreadRecords(threadId, ["runs"]);
+  if (!run) return yield* Effect.die("missing run");
+  const results = [
+    { taskId, outcome: "completed" },
+    { taskId: taskId.slice(0, -1) + "1", outcome: "failed" },
+  ] as const;
+  const messages = results.map(({ taskId, outcome }, i) => ({
+    id: MessageId.make(`codemode:session-test:${taskId}`),
+    threadId,
+    runId: RunId.make(`wake-${i}`),
+    nodeId: null,
+    createdBy: "agent" as const,
+    creationSource: "server" as const,
+    role: "user" as const,
+    text: `Codemode ${taskId} ${outcome}:\nresult`,
+    attachments: [],
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+    notification: {
+      source: { kind: "background_task" as const },
+      sourceRunId: runId,
+      outcome,
+      summary: outcome,
+    },
+  }));
+  const runs = messages.map((message, i) => ({
+    ...run,
+    id: message.runId,
+    userMessageId: message.id,
+    status: "queued" as const,
+    ordinal: i + 2,
+    startedAt: null,
+    queuePosition: i + 2,
+  }));
+  return { ...context, source: run, results, messages, runs };
+});
+
+it.effect.each(["shutdown", "crash", "disabled", "held", "stale", "user"] as const)(
+  "restart after %s retries only the unaccepted Codemode head and preserves queue holds",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { source, messages, now, projections, runs, update } = yield* resultQueue;
+      if (scenario === "stale") {
+        yield* projections.apply({
+          ...update,
+          id: EventId.make("rebound"),
+          payload: { ...update.payload, providerSessionId: ProviderSessionId.make("new") },
+        });
+      }
+      const recovery = yield* Recovery.make;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* projections.apply({
+        id: EventId.make("finished"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...source, status: "completed", completedAt: now },
+      });
+      for (const [i, message] of messages.entries()) {
+        const run = runs[i]!;
+        yield* projections.apply({
+          id: EventId.make(`wake:${i}`),
+          type: "run.created",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload:
+            i === 0
+              ? { ...run, status: "starting", queuePosition: null }
+              : { ...run, queueHeld: scenario === "held" },
+        });
+        yield* projections.apply({
+          id: EventId.make(`notice:${i}`),
+          type: "message.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload:
+            scenario === "user" && i === 1
+              ? { ...message, createdBy: "user", creationSource: "web", notification: undefined }
+              : message,
+        });
+      }
+      if (scenario !== "crash") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+      }
+      yield* TestClock.adjust("1 second");
+      yield* recovery.recover;
+      const retry = scenario !== "disabled" && scenario !== "stale";
+      const state = yield* projections.getThreadRecords(threadId, ["runs"]);
+      expect(state.runs.map((run) => run.status)).toEqual([
+        "completed",
+        retry ? "starting" : "cancelled",
+        "queued",
+      ]);
+      expect(state.runs[2]?.queueHeld).toBe(!retry || scenario === "held" || scenario === "user");
+      const pending = yield* outbox.listByCommandId(
+        CommandId.make(`command:restart-resend:${runs[0]!.id}`),
+      );
+      expect(
+        pending.filter((effect) => effect.status === "pending").map((effect) => effect.request),
+      ).toEqual(retry ? [{ type: "provider-turn.start", runId: runs[0]!.id }] : []);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          stores,
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: scenario !== "disabled" }),
+          EffectOutbox.layer,
+        ).pipe(Layer.provideMerge(freshDatabase)),
+      ),
+    ),
+);
+
 it.effect("keeps each task's identity and outcome when batching queued results", () =>
   Effect.gen(function* () {
-    const { codemodeTasks, now, projections } = yield* setup();
-    const {
-      runs: [run],
-    } = yield* projections.getThreadRecords(threadId, ["runs"]);
-    if (!run) return yield* Effect.die("missing run");
-    const results = [
-      { taskId, outcome: "completed" },
-      { taskId: taskId.slice(0, -1) + "1", outcome: "failed" },
-    ] as const;
-    const messages = results.map(({ taskId, outcome }, i) => ({
-      id: MessageId.make(`codemode:session:${taskId}`),
-      threadId,
-      runId: RunId.make(`wake-${i}`),
-      nodeId: null,
-      createdBy: "agent" as const,
-      creationSource: "server" as const,
-      role: "user" as const,
-      text: `Codemode ${taskId} ${outcome}:\nresult`,
-      attachments: [],
-      streaming: false,
-      createdAt: now,
-      updatedAt: now,
-      notification: {
-        source: { kind: "background_task" as const },
-        sourceRunId: runId,
-        outcome,
-        summary: outcome,
-      },
-    }));
-    const runs = messages.map((message, i) => ({
-      ...run,
-      id: message.runId,
-      userMessageId: message.id,
-      status: "queued" as const,
-      ordinal: i + 2,
-      queuePosition: i + 2,
-    }));
+    const { codemodeTasks, messages, runs, results } = yield* resultQueue;
     const batch = codemodeTasks.batchQueuedResults({ messages, runs }, runs[0]!);
     expect(batch?.message.text).toBe(messages.map(({ text }) => text).join("\n\n"));
     expect(batch?.message.notification).toMatchObject({

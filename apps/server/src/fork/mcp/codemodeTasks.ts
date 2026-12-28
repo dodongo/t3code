@@ -520,6 +520,38 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     if (end > "codemode:".length && isTaskId(id.slice(end + 1)))
       return id.slice("codemode:".length, end);
   };
+  const restartResults = (
+    {
+      thread,
+      providerThreads,
+    }: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+    runs: readonly OrchestrationV2Run[],
+    messages: readonly OrchestrationV2ConversationMessage[],
+  ) => {
+    const provider = providerThreads.find((row) => row.id === thread.activeProviderThreadId);
+    if (
+      !provider?.providerSessionId ||
+      provider.providerInstanceId !== thread.providerInstanceId ||
+      !canHoldTasks(provider)
+    )
+      return;
+    const results = new Set(
+      messages
+        .filter((message) => resultSession(message.id, message) === provider.providerSessionId)
+        .map((message) => message.id),
+    );
+    return new Set(
+      runs
+        .filter(
+          (run) =>
+            !run.queueHeld &&
+            run.providerThreadId === provider.id &&
+            run.providerInstanceId === provider.providerInstanceId &&
+            results.has(run.userMessageId),
+        )
+        .map((run) => run.id),
+    );
+  };
   const hinted = new WeakMap<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
   const withResultHint = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
     if (
@@ -713,6 +745,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     stopTask,
     bind,
     resultSession,
+    restartResults,
     withResultDetail,
     withResultHints,
     withStreamResultHints,
