@@ -300,6 +300,27 @@ const wasDispatched = Effect.fn("PiTest.wasDispatched")(function* (
 });
 
 describe("PiAdapter", () => {
+  piEach(
+    [undefined, { commands: [{ name: "skill:private", source: "skill" }] }],
+    "refuses to start after failed or incomplete skill discovery (%j)",
+    (data) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi({
+          override: (request, response) =>
+            Effect.succeed(
+              request["type"] === "get_commands"
+                ? { ...response, success: data !== undefined, data }
+                : response,
+            ),
+        });
+        const error = yield* Effect.flip(
+          openPiSession({ fake, runtimePolicy: { deniedSkills: ["private"] } }),
+        );
+        assert.match(error.message, /discover.*skills/i);
+        assert.include(fake.lastSpawn().args, "--no-session");
+      }),
+  );
+
   piTest(
     "rejects unsupported Plan mode before opening a session or starting a turn",
     Effect.gen(function* () {
