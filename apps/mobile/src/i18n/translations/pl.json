@@ -1485,7 +1485,6 @@
   "067782c1b7be5387": "W systemach Windows i Linux przygotowuje worktree nowego wątku podczas pisania. Jeśli nie wyślesz wiadomości, zostanie usunięty po pięciu minutach. Na Macu klonuje nowe worktree z checkoutu w pamięci podręcznej, usuwanego po wyłączeniu tej opcji.",
   "5d4bc25be26e6736": "Usuwaj stare wywołania narzędzi",
   "6d6d419e8a9b99d4": "Trwale usuwa wywołania narzędzi i rozumowanie, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni, oraz długie dane wejściowe i wyjściowe narzędzi sprzed kompaktowania po 2 dniach. Wiadomości, odpowiedzi i wątki bez pełnego dziennika dostawcy pozostają. Działa tylko wtedy, gdy baza danych przekracza 1 GiB.",
-  "770555c758a61386": "Trwale usuwa wywołania narzędzi i rozumowanie, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni, oraz długie dane wejściowe i wyjściowe narzędzi sprzed kompaktowania po 2 dniach. Wiadomości i odpowiedzi pozostają. Działa tylko wtedy, gdy baza danych przekracza 1 GiB.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
   "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Połącz środowisko, aby wypróbować jego funkcje beta.",

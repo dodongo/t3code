@@ -1485,7 +1485,6 @@
   "067782c1b7be5387": "En Windows y Linux, prepara el worktree de un hilo nuevo mientras escribes. Si no envías, se elimina a los cinco minutos. En un Mac, clona los nuevos worktrees desde un checkout en caché, que se elimina al desactivar esta opción.",
   "5d4bc25be26e6736": "Eliminar llamadas a herramientas antiguas",
   "6d6d419e8a9b99d4": "Elimina de forma permanente las llamadas a herramientas y el razonamiento cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días, y las entradas y salidas largas de herramientas anteriores a una compactación después de 2 días. Los mensajes, las respuestas y los hilos sin un registro completo del proveedor se conservan. Solo se ejecuta cuando la base de datos supera 1 GiB.",
-  "770555c758a61386": "Elimina de forma permanente las llamadas a herramientas y el razonamiento cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días, y las entradas y salidas largas de herramientas anteriores a una compactación después de 2 días. Los mensajes y las respuestas se conservan. Solo se ejecuta cuando la base de datos supera 1 GiB.",
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "6bcab932555ed08c": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
   "e16a9dad2a2b646f": "Conecta un entorno para probar sus betas.",
