@@ -1,10 +1,135 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
+  createProviderVersionAdvisory,
   makeProviderMaintenanceCapabilities,
   PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
   type ProviderMaintenanceCapabilities,
   type ProviderMaintenanceCommandAction,
 } from "@t3tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+
+import * as ModelManifest from "../provider/ModelManifest.ts";
+
+const stackTools = new Map([
+  ["claudeAgent", "claude"],
+  ["antigravity", "agy"],
+  ["pi", "npm:@earendil-works/pi-coding-agent"],
+  ["codex", "codex"],
+]);
+
+export const stackReleaseKey = (driver: ServerProvider["driver"]) => `stack-release:${driver}`;
+
+export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
+  processRunner?: ProcessRunner.ProcessRunner["Service"],
+) {
+  const runner = processRunner ?? (yield* ProcessRunner.make());
+  const path = yield* Path.Path;
+  const manifest = yield* ModelManifest.ModelManifest;
+  const versions = yield* ProviderLatestVersions.ProviderLatestVersions;
+  const stackLookup = (driver: ServerProvider["driver"], command: ReadonlyArray<string>) => {
+    const [program, action, flag] = command;
+    const tool = stackTools.get(driver);
+    if (
+      !tool ||
+      !program ||
+      !path.isAbsolute(program) ||
+      path.basename(program) !== "custom-tools" ||
+      action !== "ship" ||
+      flag !== "--provider" ||
+      command.length !== 3
+    )
+      return undefined;
+    const cwd = path.dirname(program);
+    return runner
+      .run({
+        command: path.join(cwd, "mise"),
+        args: ["ls-remote", tool],
+        cwd,
+        env: { MISE_FETCH_REMOTE_VERSIONS_CACHE: "0s" },
+        timeout: "20 seconds",
+      })
+      .pipe(
+        Effect.flatMap(({ code, stdout, stdoutTruncated, stdoutInvalidUtf8 }) => {
+          if (code !== 0 || stdoutTruncated || stdoutInvalidUtf8)
+            return Effect.logWarning("Incomplete stack release list", { driver, code }).pipe(
+              Effect.as(null),
+            );
+          const releases = stdout
+            .split(/\r?\n/)
+            .filter((line) => /^\d+\.\d+\.\d+$/.test(line))
+            .sort((a, b) => compareSemverVersions(b, a));
+          return Effect.map(
+            manifest.current,
+            (current) =>
+              releases.find(
+                (release) =>
+                  ModelManifest.providerCompatibility(current, driver, release)?.status ===
+                  "supported",
+              ) ?? null,
+          );
+        }),
+        Effect.catch((error) =>
+          Effect.logWarning("Stack release lookup failed", { driver, detail: error.message }).pipe(
+            Effect.as(null),
+          ),
+        ),
+      );
+  };
+  return {
+    stackLookup,
+    capabilities: (
+      source: ProviderMaintenanceCapabilities,
+      command: ReadonlyArray<string>,
+    ): ProviderMaintenanceCapabilities => {
+      const pinned = withPinCommand(source, command);
+      const lookup = !source.managedUpdate && stackLookup(source.provider, command);
+      return lookup
+        ? {
+            ...pinned,
+            latestVersion: null,
+            latestVersionCacheKey: stackReleaseKey(source.provider),
+            lookupLatestVersion: lookup,
+          }
+        : pinned;
+    },
+    offer: Effect.fn("offerStackUpdate")(function* (
+      provider: ServerProvider,
+      command: ReadonlyArray<string>,
+    ) {
+      const advisory = provider.versionAdvisory;
+      if (
+        !provider.enabled ||
+        !provider.installed ||
+        (advisory?.canUpdate && advisory.updateCommand === null)
+      )
+        return provider;
+      const currentVersion =
+        provider.installedVersion !== undefined
+          ? provider.installedVersion
+          : (advisory?.currentVersion ?? provider.version);
+      const lookup = stackLookup(provider.driver, command);
+      if (!lookup || !currentVersion) return offerPinnedUpdate(provider, command);
+      const latestVersion = yield* versions.cached(stackReleaseKey(provider.driver), lookup);
+      return offerPinnedUpdate(
+        {
+          ...provider,
+          versionAdvisory: createProviderVersionAdvisory({
+            driver: provider.driver,
+            currentVersion,
+            latestVersion,
+            checkedAt: provider.checkedAt,
+            checkFailed: latestVersion === null,
+          }),
+        },
+        command,
+      );
+    }),
+  };
+});
 
 /** The machine lock every run of `providerPinCommand` holds, taken after the provider's own lock. */
 export const PROVIDER_PIN_LOCK_KEY = "provider-pin-command";

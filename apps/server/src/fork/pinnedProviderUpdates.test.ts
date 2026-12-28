@@ -30,6 +30,7 @@ import {
 } from "../provider/providerMaintenanceCommandCoordinator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
+import { makeProviderPins } from "./providerPinCommand.ts";
 import { sweepPinnedProviders } from "./pinnedProviderUpdates.ts";
 
 const provider = (instance: string): ServerProvider => ({
@@ -56,6 +57,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     managed: undefined as string | undefined,
     npmPackage: null as string | null,
     onLookup: Effect.void as Effect.Effect<void>,
+    releases: new Map<string, string>(),
     exitCode: 0,
     spawnFails: false,
     refreshSource: undefined as Effect.Effect<void, Error> | undefined,
@@ -139,7 +141,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
               }),
             )
           : Effect.as(state.install, {
-              stdout: "",
+              stdout: state.releases.get(args[1] ?? "") ?? "",
               stderr: "",
               code: ChildProcessSpawner.ExitCode(state.exitCode),
               timedOut: false,
@@ -164,6 +166,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
   });
   return {
     calls,
+    runner,
     state,
     settings,
     sweep,
@@ -192,6 +195,44 @@ const layer = Layer.mergeAll(
   ),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-pins-" }),
 ).pipe(Layer.provide(isolatedMachineLocks), Layer.provideMerge(NodeServices.layer));
+
+it.effect("offers and pins supported harness releases for all four stacks", () =>
+  Effect.gen(function* () {
+    const stacks = [
+      ["claudeAgent", "claude", "2.1.301", "2.1.302"],
+      ["antigravity", "agy", "1.5.1", "1.6.0"],
+      ["pi", "npm:@earendil-works/pi-coding-agent", "1.9.0", "1.10.0"],
+      ["codex", "codex", "0.159.0", "0.160.0"],
+    ] as const;
+    const { runner, state, settings, sweep, nextDay, calls } = yield* makeHarness(
+      stacks.map(([driver]) => driver),
+    );
+    const pins = yield* makeProviderPins(runner);
+    const command = ["/bin/custom-tools", "ship", "--provider"];
+    yield* settings.updateSettings({ providerPinCommand: command });
+    for (const [driver, tool, version, latest] of stacks) {
+      state.releases.set(
+        tool,
+        `99.0.0-beta.1\n${latest}\n${version}\n${driver === "antigravity" ? "2.0.0" : ""}\n`,
+      );
+      const offered = yield* pins.offer(
+        { ...provider(driver), enabled: true, installed: true, version },
+        command,
+      );
+      assert.strictEqual(
+        offered.versionAdvisory?.updateCommand,
+        `${command.join(" ")} ${driver} ${latest}`,
+      );
+    }
+    yield* sweep;
+    assert.isFalse(calls.some(([program]) => program === command[0]));
+    yield* nextDay;
+    assert.deepStrictEqual(
+      calls.filter(([program]) => program === command[0]),
+      stacks.map(([driver, , , latest]) => [...command, driver, latest]),
+    );
+  }).pipe(Effect.provide(layer)),
+);
 
 it.effect("owns updates only while a command is set, and runs only while they are on", () =>
   Effect.gen(function* () {

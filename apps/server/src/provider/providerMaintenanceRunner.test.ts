@@ -292,6 +292,7 @@ const makeTestRunner = (
             refreshInBackground: Effect.void,
           }),
           latestVersions,
+          Path.layer,
           fileSystem,
           Settings.ServerSettingsService.layerTest({ providerPinCommand }),
           // Layers memoize by reference, so a test that provides the gate shares it.
@@ -389,6 +390,56 @@ describe("providerMaintenanceRunner", () => {
             ),
           ),
           layerMockSpawner((command, args) => {
+            calls.push([command, ...args]);
+            return {};
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("pins the newest supported stack release at launch, not the wrapper channel", () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    let probe = 0;
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(baseProvider, {
+        installedVersionAfterUpdate: "1.10.0",
+      });
+      const updater = yield* makeTestRunner(
+        registry,
+        {
+          version: 1,
+          currentModels: {},
+          compatibility: [
+            {
+              driver: CODEX_DRIVER,
+              t3CodeRange: ">=0.0.0",
+              ranges: [
+                { range: "=1.11.0", status: "broken" },
+                { range: ">=1 <2", status: "supported" },
+              ],
+            },
+          ],
+        },
+        undefined,
+        undefined,
+        ["/bin/custom-tools", "ship", "--provider"],
+      );
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.deepStrictEqual(calls, [
+        ["/bin/custom-tools", "ship", "--provider", "codex", "1.10.0"],
+      ]);
+      assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("2.0.0"),
+          layerMockSpawner((command, args) => {
+            if (command === "/bin/mise") {
+              assert.deepStrictEqual(args, ["ls-remote", "codex"]);
+              return { stdout: `2.0.0\n1.11.0\n${++probe > 1 ? "1.10.0" : "1.8.0"}\n1.9.0\n` };
+            }
             calls.push([command, ...args]);
             return {};
           }),

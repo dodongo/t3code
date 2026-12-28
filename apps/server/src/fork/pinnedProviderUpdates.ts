@@ -22,7 +22,11 @@ import {
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
-import { PROVIDER_PIN_LOCK_KEY, PROVIDER_PIN_TIMEOUT } from "./providerPinCommand.ts";
+import {
+  makeProviderPins,
+  PROVIDER_PIN_LOCK_KEY,
+  PROVIDER_PIN_TIMEOUT,
+} from "./providerPinCommand.ts";
 
 const DAY_MS = 86_400_000;
 const MAX_ATTEMPTS = 2;
@@ -91,6 +95,7 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const manifest = yield* ModelManifest.ModelManifest;
   const runner = yield* ProcessRunner.ProcessRunner;
+  const pins = yield* makeProviderPins(runner);
   const isRejected = (driver: ProviderDriverKind, version: string) =>
     Effect.map(manifest.current, (current) => {
       const status = ModelManifest.providerCompatibility(current, driver, version)?.status;
@@ -107,6 +112,11 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     // The runtime T3 Code installed decides for its provider, whatever other instances run.
     const managed = capabilities.find(({ managedUpdate }) => managedUpdate !== undefined);
     if (managed?.latestRelease) return yield* managed.latestRelease;
+    const lookup = !managed && pins.stackLookup(driver, settings.providerPinCommand);
+    if (lookup) {
+      const version = yield* lookup;
+      return version === null ? null : { version, installable: true };
+    }
     // Next comes what T3 Code can update; an instance it only reports on may name another channel.
     const updatable = managed ? [managed] : capabilities.filter(({ update }) => update !== null);
     // Before its first install, T3 Code's installer still picks the release over any report-only one.

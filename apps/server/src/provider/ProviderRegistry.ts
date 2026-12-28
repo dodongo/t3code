@@ -40,7 +40,7 @@ import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
-import { offerPinnedUpdate } from "../fork/providerPinCommand.ts";
+import { makeProviderPins, stackReleaseKey } from "../fork/providerPinCommand.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -576,6 +576,7 @@ export const layer = Layer.effect(
     const manifestService = yield* ModelManifest.ModelManifest;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const { getSettings } = yield* ServerSettings.ServerSettingsService;
+    const pins = yield* makeProviderPins();
     const updateChecksEnabled = getSettings.pipe(
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
@@ -771,10 +772,15 @@ export const layer = Layer.effect(
       },
     ) {
       const manifest = yield* manifestService.current;
-      const pinCommand = yield* getSettings.pipe(
-        Effect.map((settings) => settings.providerPinCommand),
-        Effect.orElseSucceed(() => []),
-      );
+      const settings = yield* getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      const offered =
+        settings?.providerPinCommand.length && settings.enableProviderUpdateChecks
+          ? yield* Effect.forEach(
+              nextProviders,
+              (provider) => pins.offer(provider, settings.providerPinCommand),
+              { concurrency: 4 },
+            )
+          : nextProviders;
       const { changed, providers, providersToPersist } = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -788,14 +794,14 @@ export const layer = Layer.effect(
               ];
             }
             committedSnapshotSeqs.set(source.instance, source.seq);
-            nextProviders.forEach(clearResolvedUpdateState);
+            offered.forEach(clearResolvedUpdateState);
           }
           const mergedProviders = new Map(
             previousProviders.map((provider) => [snapshotInstanceKey(provider), provider] as const),
           );
           const updatedKeys = new Set<ProviderInstanceId>();
 
-          for (const rawProvider of nextProviders) {
+          for (const rawProvider of offered) {
             const provider = applyProviderUpdateState(rawProvider);
             const key = snapshotInstanceKey(provider);
             updatedKeys.add(key);
@@ -809,7 +815,7 @@ export const layer = Layer.effect(
 
           const providers = orderProviderSnapshots(
             [...mergedProviders.values()].map((provider) =>
-              classifyCompatibility(offerPinnedUpdate(provider, pinCommand), manifest),
+              classifyCompatibility(provider, manifest),
             ),
           );
           const changed = haveProvidersChanged(previousProviders, providers);
@@ -1685,7 +1691,10 @@ export const layer = Layer.effect(
         );
       }
       yield* Effect.forEach(
-        resolved.flatMap(({ maintenance }) => latestProviderVersionCacheKeys(maintenance)),
+        resolved.flatMap(({ maintenance }) => [
+          ...latestProviderVersionCacheKeys(maintenance),
+          stackReleaseKey(maintenance.provider),
+        ]),
         latestVersions.invalidate,
         { discard: true },
       );

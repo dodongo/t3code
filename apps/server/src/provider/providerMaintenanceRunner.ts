@@ -52,7 +52,7 @@ import {
   pinCommandFor,
   PROVIDER_PIN_LOCK_KEY,
   PROVIDER_PIN_TIMEOUT,
-  withPinCommand,
+  makeProviderPins,
 } from "../fork/providerPinCommand.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -422,12 +422,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const serviceScope = yield* Effect.scope;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const { getSettings } = yield* ServerSettings.ServerSettingsService;
+  const pins = yield* makeProviderPins();
   const capabilitiesForInstance: ProviderRegistry.ProviderRegistry["Service"]["getProviderMaintenanceCapabilitiesForInstance"] =
     (...args) =>
       Effect.zipWith(
         providerRegistry.getProviderMaintenanceCapabilitiesForInstance(...args),
         Effect.orDie(getSettings),
-        (capabilities, settings) => withPinCommand(capabilities, settings.providerPinCommand),
+        (capabilities, settings) => pins.capabilities(capabilities, settings.providerPinCommand),
       );
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
