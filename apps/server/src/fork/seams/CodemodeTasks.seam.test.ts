@@ -10,6 +10,8 @@ import {
   ThreadId,
   TurnItemId,
   ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   ProviderSessionId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
@@ -184,10 +186,44 @@ const setup = ({ failures = 0, pausePublication = 0, instance = "codex-stack" } 
     const pending = projections
       .getThreadRecords(threadId, ["providerThreads"])
       .pipe(Effect.map((records) => records.providerThreads[0]?.pendingBackgroundTasks));
+    const stop = (runId: RunId) => {
+      const nodeId = NodeId.make("node:test");
+      return sink.write({
+        events: [
+          {
+            id: EventId.make("interrupt"),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            nodeId,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              type: "run_interrupt_request",
+              id: ids.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId: id,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Interrupt requested",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              message: "Stop",
+            },
+          },
+        ],
+      });
+    };
     return {
+      stop,
       codemodeTasks,
       credentials,
-      ids,
       messages,
       now,
       pending,
@@ -244,11 +280,22 @@ const resultQueue = Effect.gen(function* () {
   return { ...context, source: run, results, messages, runs };
 });
 
-it.effect.each(["shutdown", "crash", "disabled", "held", "stale", "user"] as const)(
+it.effect.each([
+  "shutdown",
+  "crash",
+  "disabled",
+  "held",
+  "stale",
+  "user",
+  "stopped",
+  "accepted",
+] as const)(
   "restart after %s retries only the unaccepted Codemode head and preserves queue holds",
   (scenario) =>
     Effect.gen(function* () {
-      const { source, messages, now, projections, runs, update } = yield* resultQueue;
+      const { source, messages, now, projections, runs, stop, update } = yield* resultQueue;
+      const attempt = RunAttemptId.make("attempt:notice");
+      const nodeId = NodeId.make("node:notice");
       if (scenario === "stale") {
         yield* projections.apply({
           ...update,
@@ -276,7 +323,13 @@ it.effect.each(["shutdown", "crash", "disabled", "held", "stale", "user"] as con
           occurredAt: now,
           payload:
             i === 0
-              ? { ...run, status: "starting", queuePosition: null }
+              ? {
+                  ...run,
+                  status: "starting",
+                  queuePosition: null,
+                  activeAttemptId: attempt,
+                  rootNodeId: nodeId,
+                }
               : { ...run, queueHeld: scenario === "held" },
         });
         yield* projections.apply({
@@ -291,13 +344,59 @@ it.effect.each(["shutdown", "crash", "disabled", "held", "stale", "user"] as con
               : message,
         });
       }
+      if (scenario === "stopped") yield* stop(runs[0]!.id);
+      const providerTurnId = ProviderTurnId.make("turn:notice");
+      yield* projections.apply({
+        id: EventId.make("attempt"),
+        type: "run-attempt.created",
+        threadId,
+        runId: runs[0]!.id,
+        occurredAt: now,
+        payload: {
+          id: attempt,
+          runId: runs[0]!.id,
+          attemptOrdinal: 1,
+          rootNodeId: nodeId,
+          providerInstanceId,
+          providerThreadId: id,
+          providerTurnId: scenario === "accepted" ? providerTurnId : null,
+          reason: "initial",
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      if (scenario === "accepted") {
+        yield* projections.apply({
+          id: EventId.make("accepted"),
+          type: "provider-turn.updated",
+          threadId,
+          runId: runs[0]!.id,
+          occurredAt: now,
+          payload: {
+            id: providerTurnId,
+            providerThreadId: id,
+            nodeId,
+            runAttemptId: attempt,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+      }
       if (scenario !== "crash") {
         yield* recovery.prepareForShutdown;
         yield* recovery.reconcile("shutdown");
       }
       yield* TestClock.adjust("1 second");
       yield* recovery.recover;
-      const retry = scenario !== "disabled" && scenario !== "stale";
+      if (scenario === "crash") {
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+      }
+      const retry = !["disabled", "stale", "stopped", "accepted"].includes(scenario);
       const state = yield* projections.getThreadRecords(threadId, ["runs"]);
       expect(state.runs.map((run) => run.status)).toEqual([
         "completed",
@@ -892,43 +991,12 @@ it.effect("stops work for the matching credential only", () =>
 
 it.effect("closes the lease without a notification when the run is stopped", () =>
   Effect.gen(function* () {
-    const { codemodeTasks, ids, messages, now, pending, post, request, sink } = yield* setup();
+    const { codemodeTasks, messages, pending, post, request, stop } = yield* setup();
     yield* Effect.scoped(
       Effect.gen(function* () {
         const stopped = { ...running, taskId: taskId.slice(0, -1) + "2" };
         const lease = yield* request(stopped);
-        const nodeId = NodeId.make("node:test");
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("interrupt"),
-              type: "turn-item.updated",
-              threadId,
-              runId,
-              nodeId,
-              providerInstanceId,
-              occurredAt: now,
-              payload: {
-                type: "run_interrupt_request",
-                id: ids.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
-                threadId,
-                runId,
-                nodeId,
-                providerThreadId: id,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 1,
-                status: "completed",
-                title: "Interrupt requested",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                message: "Stop",
-              },
-            },
-          ],
-        });
+        yield* stop(runId);
         expect(codemodeTasks.pending(threadId)).toBe(false);
         expect(lease.status).toBe(200);
         if (lease.body._tag !== "Stream") return yield* Effect.die("missing cancellation stream");
