@@ -1,4 +1,6 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -78,7 +80,106 @@ const reason = (outcomes: ReadonlyArray<ProfileRunOutcome>, minutes: number, act
     activeAt,
   );
 
+const weekly = { id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent: 51 };
+const fable = { ...weekly, id: "seven_day_fable", label: "Fable", usedPercent: 0 };
+const usage = { checkedAt: DateTime.formatIso(at(40)), windows: [weekly, fable] };
+const claude: ServerProvider = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  driver: ProviderDriverKind.make("claudeAgent"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: usage.checkedAt,
+  models: [],
+  slashCommands: [],
+  skills: [],
+  usageLimits: usage,
+};
+const selection = {
+  profile: "coworker",
+  providerInstanceId: claude.instanceId,
+  model: "claude-fable-5-2",
+  provider: claude,
+  reserveRetry: true,
+};
+const limit = { class: "usage_limit", resetAt: DateTime.formatIso(at(120)) } as const;
+
 describe("makeProfileCooldownHooks", () => {
+  it.effect("lets one launch, not a capability lookup, claim a newer Claude allowance", () =>
+    withHooks(
+      [5, 4, 3, 2, 1, 0].map((minute) => failed(minute, limit)),
+      42,
+      (hooks) =>
+        Effect.gen(function* () {
+          const check = hooks.profileUnavailable!;
+          expect(yield* check({ ...selection, reserveRetry: false })).toBeUndefined();
+          const results = yield* Effect.all([check(selection), check(selection)], {
+            concurrency: 2,
+          });
+          expect(results.filter((reason) => reason === undefined)).toHaveLength(1);
+          expect(results.find(Boolean)).toContain("A newer run");
+          expect(yield* check({ ...selection, profile: "reviewer" })).toBeUndefined();
+        }),
+    ),
+  );
+
+  it.effect("keeps the block for missing, stale, unusable or exhausted Claude allowances", () =>
+    withHooks([failed(5, limit)], 42, (hooks) =>
+      Effect.gen(function* () {
+        const check = (provider: ServerProvider) =>
+          hooks.profileUnavailable!({ ...selection, provider, reserveRetry: false });
+        const full = { ...fable, usedPercent: 100 };
+        const tick = (previous: typeof usage, usedPercent: number) =>
+          applyUsageLimitsUpdate({
+            previous,
+            update: { windows: [{ ...fable, usedPercent }] },
+            checkedAt: DateTime.formatIso(at(41)),
+          })!;
+        for (const usageLimits of [
+          { ...usage, checkedAt: DateTime.formatIso(at(5)) },
+          { ...usage, checkedAt: DateTime.formatIso(at(43)) },
+          { ...usage, unavailable: { reason: "probeFailed" as const } },
+          { ...usage, needsUsageAccess: true as const },
+          { ...usage, windows: [weekly] },
+          { ...usage, windows: [fable] },
+          { ...usage, windows: [weekly, full] },
+          { ...usage, windows: [{ ...weekly, usedPercent: 100 }, fable] },
+          { ...usage, windows: [weekly, fable, { ...full, id: "five_hour" }] },
+          tick({ ...usage, checkedAt: DateTime.formatIso(at(4)) }, 1),
+          tick({ ...usage, windows: [weekly, full] }, 1),
+          tick(usage, 100),
+        ])
+          expect(yield* check({ ...claude, usageLimits })).toContain(limit.resetAt);
+        expect(yield* check({ ...claude, instanceId: instance })).toContain(limit.resetAt);
+        expect(yield* check({ ...claude, driver: ProviderDriverKind.make("pi") })).toContain(
+          limit.resetAt,
+        );
+        expect(yield* check({ ...claude, usageLimits: tick(usage, 5) })).toBeUndefined();
+        expect(
+          yield* hooks.profileUnavailable!({
+            ...selection,
+            model: "claude-opus-5-6",
+            provider: { ...claude, usageLimits: { ...usage, windows: [weekly, full] } },
+          }),
+        ).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("waits for an active retry and blocks again after another limit", () =>
+    Effect.gen(function* () {
+      const check = (hooks: ForkHooks["Service"]) => hooks.profileUnavailable!(selection);
+      expect(yield* withHooks([failed(5, limit)], 80, check, 41)).toContain("A newer run");
+      expect(yield* withHooks([failed(41, limit), failed(5, limit)], 80, check)).toContain(
+        limit.resetAt,
+      );
+      expect(yield* withHooks([failed(41, limit), failed(5, limit)], 120, check)).toBeUndefined();
+      expect(yield* withHooks([failed(39.5)], 40, check)).toContain("try again at");
+    }),
+  );
+
   it.effect("holds a profile for one minute after a provider failure, then lets one run try", () =>
     Effect.gen(function* () {
       expect(yield* reason([failed(0)], 0.5)).toBe(

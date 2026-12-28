@@ -80,13 +80,12 @@ export class ForkReadModel extends Context.Service<
       id: ThreadId,
       runs: ReadonlyArray<RunId>,
     ) => Effect.Effect<ReadonlyArray<string>, Error>;
-    /** A profile's newest ended runs on an instance, and when its newest active run since `activeSince` started. */
+    /** A profile's newest ended runs on an instance, and when its newest active run started. */
     readonly recentProfileOutcomes: (input: {
       readonly profile: string;
       readonly providerInstanceId: ProviderInstanceId;
       readonly model: string;
       readonly limit: number;
-      readonly activeSince: DateTime.Utc;
     }) => Effect.Effect<
       {
         readonly ended: ReadonlyArray<ProfileRunOutcome>;
@@ -263,7 +262,6 @@ export class ForkReadModel extends Context.Service<
           providerInstanceId,
           model,
           limit,
-          activeSince,
         }) {
           const profileThread = sql`
             t.deleted_at IS NULL
@@ -312,7 +310,6 @@ export class ForkReadModel extends Context.Service<
             CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
             WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
               AND ${onModel}
-              AND r.requested_at >= ${DateTime.formatIso(activeSince)}
               AND ${profileThread}
           `.pipe(readOnly);
           return {

@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
@@ -129,6 +130,8 @@ interface ForkHooksShape {
     readonly profile: string;
     readonly providerInstanceId: ProviderInstanceId;
     readonly model: string;
+    readonly provider?: ServerProvider | undefined;
+    readonly reserveRetry?: boolean;
   }) => Effect.Effect<string | undefined, ForkRefusal>;
   /** The variables a delegation profile sets in its sessions, or undefined for none. */
   readonly profileEnvironment?: (

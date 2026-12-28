@@ -91,7 +91,12 @@ export function makeWorkspaceModels(
           : withWorkspaceModels(yield* scanWorkspace(instanceId, cwd), cwd);
       return yield* pick(catalog);
     });
-    return { resolve, refresh };
+    return {
+      resolve,
+      refresh,
+      provider: (id: ServerProvider["instanceId"]) =>
+        catalog.find((entry) => entry.instanceId === id),
+    };
   };
 
   const listInWorkspace = Effect.fnUntraced(function* (cwd: string | undefined) {

@@ -2442,6 +2442,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     "delegateTask: picks the first available model and its own reasoning on a shared driver",
     () =>
       Effect.gen(function* () {
+        let launching = false;
         const unavailable = yield* Ref.make(["gpt-5.4"]);
         const { service, scope, serverSettings, otherPi, orchestration } =
           yield* delegationFixture.pipe(
@@ -2450,10 +2451,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery: () => Effect.void,
               runtimeInstructions: () => Effect.undefined,
-              profileUnavailable: ({ model }) =>
-                Ref.get(unavailable).pipe(
+              profileUnavailable: ({ model, provider, providerInstanceId, reserveRetry }) => {
+                assert.equal(provider?.instanceId, providerInstanceId);
+                assert.equal(reserveRetry, launching);
+                return Ref.get(unavailable).pipe(
                   Effect.map((models) => (models.includes(model) ? "Cooling down." : undefined)),
-                ),
+                );
+              },
             }),
           );
         const { delegation } = yield* serverSettings.getSettings;
@@ -2485,6 +2489,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           options: [{ id: "thinking", value: "medium" }],
         });
         assert.equal(capability?.fallbacks?.[1]?.model, "openai:gpt-6-sol");
+        launching = true;
         const first = yield* service.delegateTask(scope, request);
         assert.equal(first.providerInstanceId, "pi");
         assert.equal(first.model, "gpt-6-sol");

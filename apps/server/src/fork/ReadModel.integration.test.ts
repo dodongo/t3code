@@ -83,7 +83,6 @@ it.effect(
           providerInstanceId: ProviderInstanceId.make("pi"),
           model,
           limit,
-          activeSince: DateTime.makeUnsafe(minute(2)),
         });
       const codex = yield* read(3, "openai-codex/gpt");
       expect(codex.ended.map(({ status }) => status)).toEqual(["completed"]);

@@ -354,6 +354,8 @@ export function makeProfileRoutes(
               profile: profileName,
               providerInstanceId: instanceId,
               model,
+              provider: catalog.provider(instanceId),
+              reserveRetry: catalog.refresh !== undefined,
             }).pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
             if (reason !== undefined) {
               return yield* failure(

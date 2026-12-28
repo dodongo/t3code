@@ -2,6 +2,8 @@ import type {
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderFailureClass,
 } from "@t3tools/contracts/orchestrationV2";
+import { usageReports } from "@t3tools/provider-core/server/usageLimits";
+import { windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { type ForkHooks, ForkRefusal } from "../ForkHooks.ts";
@@ -25,14 +27,16 @@ const CHECKED_KINDS: ReadonlySet<string> = new Set([
 
 /**
  * A profile whose newest runs on a provider instance failed with provider errors waits one
- * minute, doubled per failure in a row up to 30, or until a usage limit resets. After that one
+ * minute, doubled per failure in a row up to 30, or until a usage limit resets. A newer full
+ * Claude probe with room for this model can shorten the reset wait to the backoff. One
  * run checks the instance: other runs wait while it is active, and its completion ends the streak.
  */
 export const makeProfileCooldownHooks = Effect.gen(function* () {
   const store = yield* ForkReadModel;
+  const reservations = new Map<string, number>();
   const profileUnavailable: NonNullable<ForkHooks["Service"]["profileUnavailable"]> = Effect.fn(
     "ProfileCooldown.profileUnavailable",
-  )(function* ({ profile, providerInstanceId, model }) {
+  )(function* ({ profile, providerInstanceId, model, provider, reserveRetry }) {
     const now = yield* DateTime.now;
     const { ended, latestActiveAt } = yield* store
       .recentProfileOutcomes({
@@ -40,7 +44,6 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
         providerInstanceId,
         model,
         limit: OUTCOMES_READ,
-        activeSince: DateTime.subtract(now, { milliseconds: COOLDOWN_MAX_MS }),
       })
       .pipe(
         Effect.mapError(
@@ -62,20 +65,63 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
     }
     if (latest === undefined) return undefined;
     const { resetAt } = latest.failure;
+    const backoff = DateTime.add(latest.at, {
+      milliseconds: Math.min(COOLDOWN_BASE_MS * 2 ** (failures - 1), COOLDOWN_MAX_MS),
+    });
     const until =
       latest.failure.class === "usage_limit" && typeof resetAt === "string"
         ? DateTime.makeUnsafe(resetAt)
-        : DateTime.add(latest.at, {
-            milliseconds: Math.min(COOLDOWN_BASE_MS * 2 ** (failures - 1), COOLDOWN_MAX_MS),
-          });
+        : backoff;
     const runs = failures === 1 ? "run" : `${failures} runs`;
     const failed = `Its last ${runs} on ${providerInstanceId} failed with provider errors, the newest at ${DateTime.formatIso(latest.at)}: ${latest.failure.message}`;
-    if (DateTime.isLessThan(now, until)) {
-      return `${failed} It can try again at ${DateTime.formatIso(until)}.`;
+    const checking = `${failed} A newer run is checking whether it works again.`;
+    if (latestActiveAt !== undefined && DateTime.isGreaterThan(latestActiveAt, latest.at))
+      return checking;
+    if (!DateTime.isLessThan(now, until)) return undefined;
+    const blocked = `${failed} It can try again at ${DateTime.formatIso(until)}.`;
+    if (
+      latest.failure.class !== "usage_limit" ||
+      DateTime.isLessThan(now, backoff) ||
+      provider?.instanceId !== providerInstanceId ||
+      provider.driver !== "claudeAgent"
+    )
+      return blocked;
+    const probe = usageReports(provider).find((report) => !report.partial)?.usageLimits;
+    const nowMs = DateTime.toEpochMillis(now);
+    if (
+      !probe ||
+      !(
+        Date.parse(probe.checkedAt) > DateTime.toEpochMillis(latest.at) &&
+        Date.parse(probe.checkedAt) <= nowMs
+      )
+    )
+      return blocked;
+    if (
+      !probe.windows.some(({ id }) => id === "seven_day") ||
+      (model.includes("fable") && !probe.windows.some(({ id }) => id === "seven_day_fable"))
+    )
+      return blocked;
+    for (const limits of [probe, provider.usageLimits]) {
+      if (
+        !limits ||
+        limits.unavailable ||
+        limits.needsUsageAccess ||
+        limits.windows.some(
+          (window) =>
+            window.id !== "monthly_spend" &&
+            windowLimitsModel(window, model) &&
+            window.usedPercent >= 100,
+        )
+      )
+        return blocked;
     }
-    return latestActiveAt !== undefined && DateTime.isGreaterThan(latestActiveAt, latest.at)
-      ? `${failed} A newer run is checking whether it works again.`
-      : undefined;
+    for (const [key, expires] of reservations) {
+      if (expires <= nowMs) reservations.delete(key);
+    }
+    const key = `${profile.length}:${profile}${providerInstanceId.length}:${providerInstanceId}${model}`;
+    if (reservations.has(key)) return checking;
+    if (reserveRetry) reservations.set(key, nowMs + COOLDOWN_BASE_MS);
+    return undefined;
   });
   return {
     profileUnavailable,
