@@ -6,6 +6,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ServerSettings from "../serverSettings.ts";
@@ -170,7 +171,8 @@ describe("codexStack", () => {
       );
       const select = Effect.gen(function* () {
         const build = yield* ForkHooks.codexStack;
-        return build?.(process.platform === "win32" ? windows : options);
+        const native = yield* Path.Path.pipe(Effect.provide(NodePath.layer));
+        return build?.(native.sep === "\\" ? windows : options);
       });
       expect(yield* select).toBeUndefined();
       expect(yield* select.pipe(Effect.provide(ForkHooks.noop))).toBeUndefined();
