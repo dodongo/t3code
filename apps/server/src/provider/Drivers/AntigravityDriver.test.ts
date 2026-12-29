@@ -2102,22 +2102,29 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
-  it.effect.skipIf(windowsHost)("never probes a Windows launcher that forwards to WSL", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({
-        config: { binaryPath: "/user/.t3/stack/agy.exe" },
-        environment: [{ name: "USERPROFILE", value: "/user" }],
-        usageAccess: Effect.succeed(true),
-        signedIn: true,
-        usageVersion: "1.5.22",
-      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
-      const snapshot = yield* usageLimitsMatching(h);
-      expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
-      expect(snapshot.auth.email).toBeUndefined();
-      expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
-      yield* h.assertClosed;
-    }),
-  );
+  for (const binaryPath of ["/user/.t3/stack/agy.exe", "  ~/.t3/stack/agy.exe  "]) {
+    it.effect.skipIf(windowsHost)(
+      `never probes a Windows launcher that forwards to WSL: ${binaryPath}`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness({
+            config: { binaryPath },
+            environment: [{ name: "USERPROFILE", value: "/user" }],
+            usageAccess: Effect.succeed(true),
+            signedIn: true,
+            usageVersion: "1.5.22",
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(HostProcess.HomeDirectory, "/user"),
+          );
+          const snapshot = yield* usageLimitsMatching(h);
+          expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+          expect(snapshot.auth.email).toBeUndefined();
+          expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
+          yield* h.assertClosed;
+        }),
+    );
+  }
 
   for (const binaryPath of ["/bin/agy-agent-stack", ""]) {
     it.effect.skipIf(windowsHost)(

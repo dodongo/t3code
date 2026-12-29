@@ -47,6 +47,7 @@ import {
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
@@ -461,11 +462,8 @@ export const AntigravityDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
-    const userHome = resolveAntigravityUserHome(
-      hostPlatform,
-      processEnvironment,
-      yield* HostProcess.HomeDirectory,
-    );
+    const hostHome = yield* HostProcess.HomeDirectory;
+    const userHome = resolveAntigravityUserHome(hostPlatform, processEnvironment, hostHome);
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,
@@ -1193,10 +1191,14 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const binaryPath = expandHomePath(settings.binaryPath.trim(), hostHome);
     const guestLauncher =
       hostPlatform === "win32" &&
-      path.resolve(settings.binaryPath).toLowerCase() ===
-        path.join(userHome, ".t3", "stack", "agy.exe").toLowerCase();
+      [hostHome, userHome].some(
+        (home) =>
+          path.resolve(binaryPath).toLowerCase() ===
+          path.resolve(home, ".t3", "stack", "agy.exe").toLowerCase(),
+      );
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
       authMethod:

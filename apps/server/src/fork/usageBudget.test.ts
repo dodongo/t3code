@@ -129,7 +129,17 @@ describe("readUsageBudget", () => {
     () =>
       Effect.gen(function* () {
         const poll = yield* makeReadUsageBudget;
-        const settings = { ...DEFAULT_SERVER_SETTINGS, usageBudgetCommand: command };
+        const overrideUntil = "2026-11-18T19:00:00.000Z";
+        const settings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          usageBudgetCommand: printing(
+            JSON.stringify({
+              ...STATUS,
+              day: { ...STATUS.day, softLimitUsd: 18, hardLimitUsd: 20 },
+              overrideUntil,
+            }),
+          ),
+        };
         const scan = () => Effect.succeed(summary);
         const stalled = poll(settings, scan).pipe(
           Effect.provideService(
@@ -138,14 +148,16 @@ describe("readUsageBudget", () => {
           ),
         );
         yield* TestClock.setTime(Date.parse(summary.readAt));
-        expect(
-          (yield* poll(settings, () => Effect.succeed({ ...summary, buckets: [] })))?.day.costUsd,
-        ).toBe(0);
+        const fresh = yield* poll(settings, () => Effect.succeed({ ...summary, buckets: [] }));
+        expect(fresh?.day.costUsd).toBe(0);
+        expect(fresh?.overrideUntil).toBe(overrideUntil);
         const [stale] = yield* Effect.all([stalled, TestClock.adjust("5 seconds")], {
           concurrency: 2,
         });
-        expect(stale?.day).toMatchObject({ costUsd: 25, hardLimitUsd: 200 });
+        expect(stale?.day).toMatchObject({ costUsd: 25, hardLimitUsd: 20 });
         expect(stale?.limitsStale).toBe(true);
+        expect(stale?.overrideUntil).toBeNull();
+        expect(stale?.state).toBe("hard");
         expect((yield* poll(settings, scan))?.limitsStale).toBeUndefined();
         yield* TestClock.adjust("5 minutes");
         const [error] = yield* Effect.all([Effect.flip(stalled), TestClock.adjust("5 seconds")], {
