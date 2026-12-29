@@ -73,7 +73,7 @@ describe("ComposerUsageMeters", () => {
       node.getAttribute("aria-label"),
     );
     expect(labels).toEqual(["Context: 4% used", "Cache: 94%", "Hour: $17/$30", "Today: $127/$200"]);
-    expect(screen.container.textContent).toBe("9.6k/272k94%cache");
+    expect(screen.container.textContent).toBe("9.6k/272k94%cachehrday");
   });
 
   it("opens a bar-only window's details from the keyboard", async () => {
@@ -109,7 +109,7 @@ describe("ComposerUsageMeters", () => {
     await expect.element(meter).toBeVisible();
     expect(meter.element().querySelector("svg.text-warning-foreground")).toBeVisible();
     expect(meter.element().querySelector(".w-5")).not.toBeNull();
-    expect(meter.element().textContent).toBe("");
+    expect(meter.element().textContent).toBe("hr");
     screen.container.querySelector<HTMLElement>('[aria-label="Today: $127/$200"]')?.focus();
 
     await userEvent.tab({ shift: true });
@@ -135,7 +135,7 @@ describe("ComposerUsageMeters", () => {
     await expect.element(meter).toBeVisible();
     expect(meter.element().querySelector("svg.text-warning-foreground")).toBeVisible();
     expect(meter.element().querySelector(".w-5")).toBeNull();
-    expect(meter.element().textContent).toBe("today");
+    expect(meter.element().textContent).toBe("day");
 
     screen.container.querySelector<HTMLElement>('[aria-label="Hour: $17/$30"]')?.focus();
     await userEvent.tab();
@@ -182,13 +182,47 @@ describe("ComposerUsageMeters", () => {
     expect(fill?.style.width).toBe("max(100%, 6px)");
   });
 
+  it.each([
+    [200, 4, "8.33", 48],
+    [240, 12, "10.00", 100],
+  ] as const)(
+    "paces the hour against a $%i day without imposing a limit",
+    async (daily, costUsd, pace, percent) => {
+      const status = budget(costUsd);
+      await using screen = await render(
+        <ComposerUsageMeters
+          contextWindow={null}
+          cacheHitPercent={null}
+          budget={{
+            ...status,
+            hour: { costUsd, hardLimitUsd: null, softLimitUsd: null },
+            day: { ...status.day, hardLimitUsd: daily },
+          }}
+        />,
+      );
+      expect(screen.container.textContent).toBe("hrday");
+      const hour = screen.container.querySelector<HTMLElement>('[aria-label^="Hour:"]')!;
+      expect(hour.querySelector<HTMLElement>(".bg-muted-foreground")?.style.width).toBe(
+        `max(${percent}%, 6px)`,
+      );
+      hour.focus();
+      await expect
+        .element(page.getByText(`Hourly pace: $${pace} (daily budget divided by 24, not a limit).`))
+        .toBeVisible();
+    },
+  );
+
   it("shows a window's spend as text when it has no limit", async () => {
     const unlimited = budget(16.91);
     await using screen = await render(
       <ComposerUsageMeters
         contextWindow={null}
         cacheHitPercent={null}
-        budget={{ ...unlimited, hour: { costUsd: 16.91, softLimitUsd: null, hardLimitUsd: null } }}
+        budget={{
+          ...unlimited,
+          day: { ...unlimited.day, hardLimitUsd: null },
+          hour: { costUsd: 16.91, softLimitUsd: null, hardLimitUsd: null },
+        }}
       />,
     );
     await expect.element(screen.getByLabelText("Hour: $17").getByText("$17")).toBeVisible();

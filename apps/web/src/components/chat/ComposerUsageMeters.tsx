@@ -109,11 +109,16 @@ function BudgetMeters({ budget }: { readonly budget: UsageBudgetStatus }) {
         unit={gt`hr`}
         period={gt`Last 60 minutes`}
         window={budget.hour}
+        pace={
+          budget.hour.hardLimitUsd === null && budget.day.hardLimitUsd !== null
+            ? budget.day.hardLimitUsd / 24
+            : null
+        }
         details={override}
       />
       <SpendMeter
         label={gt`Today`}
-        unit={gt`today`}
+        unit={gt`day`}
         period={gt`Today`}
         window={budget.day}
         details={
@@ -136,16 +141,19 @@ function SpendMeter({
   unit,
   period,
   window,
+  pace = null,
   details,
 }: {
   readonly label: string;
   readonly unit: string;
   readonly period: string;
   readonly window: UsageBudgetWindow;
+  readonly pace?: number | null;
   readonly details: ReactNode;
 }) {
   const gt = useGT();
   const { costUsd, softLimitUsd, hardLimitUsd, coverage } = window;
+  const scale = hardLimitUsd ?? pace;
   const unavailable = coverage === "unavailable";
   const partial = coverage === "partial";
   const tone: UsageTone =
@@ -160,20 +168,14 @@ function SpendMeter({
     <Meter
       label={label}
       unit={unavailable ? undefined : unit}
-      fill={
-        unavailable || hardLimitUsd === null
-          ? null
-          : hardLimitUsd > 0
-            ? (costUsd / hardLimitUsd) * 100
-            : 100
-      }
+      fill={unavailable || scale === null ? null : scale > 0 ? (costUsd / scale) * 100 : 100}
       tone={unavailable ? null : tone}
       tick={
         hardLimitUsd !== null && hardLimitUsd > 0 && softLimitUsd !== null
           ? (softLimitUsd / hardLimitUsd) * 100
           : null
       }
-      barOnly={!unavailable && hardLimitUsd !== null}
+      hideValue={!unavailable && scale !== null}
       showWarning={partial || unavailable}
       value={unavailable ? unit : value}
       ariaValue={
@@ -195,6 +197,9 @@ function SpendMeter({
           <span className="text-muted-foreground">
             {gt`Estimated API cost for providers enabled in Usage on this server, not your actual bill.`}
           </span>
+          {!unavailable && pace !== null ? (
+            <span>{gt`Hourly pace: $${{ pace: pace.toFixed(2) }} (daily budget divided by 24, not a limit).`}</span>
+          ) : null}
           {coverage !== undefined ? (
             <span className="text-warning-foreground">
               {partial
@@ -223,14 +228,14 @@ function formatUsd(value: number): string {
   return `$${value.toFixed(value < 10 ? 2 : 0)}`;
 }
 
-/** A short bar, a value, and its unit, or only the bar; hovering or focusing it opens the details tooltip. */
+/** A short bar, a value, and its unit, or a bar and unit; hovering or focusing it opens the details tooltip. */
 function Meter({
   label,
   unit,
   fill,
   tone,
   tick = null,
-  barOnly = false,
+  hideValue = false,
   showWarning = false,
   value,
   ariaValue = value,
@@ -241,7 +246,7 @@ function Meter({
   readonly fill: number | null;
   readonly tone: UsageTone;
   readonly tick?: number | null;
-  readonly barOnly?: boolean;
+  readonly hideValue?: boolean;
   readonly showWarning?: boolean;
   readonly value: string;
   readonly ariaValue?: string;
@@ -265,14 +270,12 @@ function Meter({
         {showWarning ? (
           <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
         ) : null}
-        {barOnly ? null : (
-          <>
-            <span className={cn("tabular-nums", usageValueTone(tone, "text-muted-foreground"))}>
-              {value}
-            </span>
-            {unit !== undefined ? <span className="text-muted-foreground/60">{unit}</span> : null}
-          </>
+        {hideValue ? null : (
+          <span className={cn("tabular-nums", usageValueTone(tone, "text-muted-foreground"))}>
+            {value}
+          </span>
         )}
+        {unit !== undefined ? <span className="text-muted-foreground/60">{unit}</span> : null}
       </TooltipTrigger>
       <TooltipPopup side="top" sideOffset={8}>
         <div className="flex flex-col gap-0.5">{tooltip}</div>
