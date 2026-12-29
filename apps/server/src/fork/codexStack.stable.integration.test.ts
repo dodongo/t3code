@@ -294,9 +294,18 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
                   arguments: JSON.stringify({ code }),
                 };
           const responseItems =
-            prompt === mainPrompt && !output
-              ? [{ type: "reasoning", id: "rs_empty", summary: [] }, item]
-              : [item];
+            prompt !== mainPrompt
+              ? [item]
+              : output
+                ? [
+                    {
+                      type: "reasoning",
+                      id: "rs_summary",
+                      summary: [{ type: "summary_text", text: "Checking the tool result" }],
+                    },
+                    item,
+                  ]
+                : [{ type: "reasoning", id: "rs_empty", summary: [] }, item];
           res.writeHead(200, { "Content-Type": "text/event-stream" });
           for (const event of [
             ...responseItems.flatMap((item, output_index) => [
@@ -647,9 +656,11 @@ skip_host_skill_discovery = true
           expect(upstreamItems.filter((item) => item?.type === "commandExecution")).toEqual([]);
           expect(upstreamItems.filter((item) => item?.type === "reasoning")).toMatchObject([
             { summary: [], content: [] },
+            { summary: ["Checking the tool result"], content: [] },
           ]);
           expect(items.filter((item) => item.type === "reasoning")).toMatchObject([
             { status: "completed", streaming: false, text: "" },
+            { status: "completed", streaming: false, text: "Checking the tool result" },
           ]);
           expect(requests).toHaveLength(2);
           expect(scopedCalls).toEqual([
