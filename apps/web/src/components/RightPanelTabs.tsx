@@ -35,6 +35,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
+  Monitor,
   Smartphone,
   ChevronDown,
   ChevronLeft,
@@ -451,7 +452,17 @@ function RightPanelEmptyState(props: {
       onClick: props.onAddDevice,
     },
     ...(props.onAddComputer
-      ? [{ label: msg("Computer"), description: msg("View the shared environment desktop."), icon: Smartphone, shortcut: "C", available: true, disabledReason: "", onClick: props.onAddComputer }]
+      ? [
+          {
+            label: msg("Computer"),
+            description: msg("View the shared environment desktop."),
+            icon: Monitor,
+            shortcut: "C",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddComputer,
+          },
+        ]
       : []),
     ...(props.onAddSubagents
       ? [
@@ -811,7 +822,7 @@ function SurfaceIcon({
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "computer":
-      return <Smartphone className="size-3 shrink-0" />;
+      return <Monitor className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1444,7 +1455,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onClick: props.onAddDevice,
     },
     ...(props.onAddComputer
-      ? [{ label: msg("Computer"), description: msg("View the shared environment desktop."), icon: Smartphone, shortcut: "C", available: true, disabledReason: "", onClick: props.onAddComputer }]
+      ? [
+          {
+            label: msg("Computer"),
+            description: msg("View the shared environment desktop."),
+            icon: Monitor,
+            shortcut: "C",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddComputer,
+          },
+        ]
       : []),
     ...(props.onAddSubagents
       ? [
