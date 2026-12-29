@@ -437,7 +437,7 @@ export const AntigravityDriver: ProviderDriver<
     };
     const configuredStack = isStack(settings.binaryPath);
     const stackAuth = {
-      authMethod: "gemini-api-key",
+      authMethod: settings.authMethod,
       apiKey: "",
       gcpProject: "",
       gcpLocation: "",
@@ -722,7 +722,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      if (configuredStack && login) return yield* stackLoginUnavailable();
+      if (configuredStack && auth.authMethod !== "oauth-personal" && login) return yield* stackLoginUnavailable();
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
@@ -1177,7 +1177,8 @@ export const AntigravityDriver: ProviderDriver<
           promptCapabilities: { image: true, audio: true, embeddedContext: true },
           sessionCapabilities: { list: {}, resume: {} },
         },
-        authMethods: configuredStack ? [] : [{ id: "oauth-personal", name: "Log in with Google" }],
+        authMethods:
+          auth.authMethod === "oauth-personal" ? [{ id: "oauth-personal", name: "Log in with Google" }] : [],
         agentInfo: {
           name: "antigravity-acp",
           title: "Google Antigravity",
@@ -1188,7 +1189,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
-      authMethod: auth.authMethod,
+      authMethod: configuredStack ? "gemini-api-key" : auth.authMethod,
       environment: processEnvironment,
       executable: acquireExecutable,
     }).pipe(
@@ -1515,7 +1516,7 @@ export const AntigravityDriver: ProviderDriver<
       auth: {
         ...authFlow.controller,
         start: (...args) =>
-          configuredStack
+          configuredStack && auth.authMethod !== "oauth-personal"
             ? Effect.fail(stackLoginUnavailable())
             : authFlow.controller.start(...args),
       },

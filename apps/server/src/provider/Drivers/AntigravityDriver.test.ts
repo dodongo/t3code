@@ -820,6 +820,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* fs.makeDirectory(path.join(profile, "config"), { recursive: true });
         yield* fs.writeFileString(path.join(profile, "config", "hooks.json"), "invalid");
         yield* h.refresh();
+        expect((yield* h.instance.snapshot.getSnapshot).auth.type).toBe("oauth-personal");
         expect(h.launches.find((launch) => launch.agent)?.profileDirectory).toBe(profile);
         expect((yield* h.instance.snapshot.getSnapshot).supportsTextGeneration).toBe(false);
         yield* h.assertClosed;
