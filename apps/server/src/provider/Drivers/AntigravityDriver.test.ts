@@ -690,7 +690,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           makeAntigravityPromptSampler,
         };
         const h = yield* makeHarness({
-          config: { binaryPath: "/bin/agy-agent-stack" },
+          config: { binaryPath: "/bin/agy-agent-stack", authMethod: "gemini-api-key" },
           acquireStack: true,
           environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
         }).pipe(Effect.provideService(ForkHooks, hooks));
@@ -804,6 +804,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         yield* sample!(turn, { ...restarted, history: [...restarted.history, "f", "g"] });
         expect(last().args.slice(1)).toEqual(["gemini-test-high", "low"]);
+        const native = yield* makeHarness({ config: { binaryPath: "/bin/agy-agent-stack" } }).pipe(
+          Effect.provideService(ForkHooks, hooks),
+        );
+        expect((yield* open(native.instance)).samplePrompt).toBeUndefined();
         const bare = yield* makeHarness().pipe(Effect.provideService(ForkHooks, hooks));
         expect((yield* open(bare.instance)).samplePrompt).toBeUndefined();
       }),

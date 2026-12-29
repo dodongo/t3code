@@ -1363,9 +1363,11 @@ export const AntigravityDriver: ProviderDriver<
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
       ),
     );
-    const makeSampler = configuredStack
-      ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.makeAntigravityPromptSampler
-      : undefined;
+    const makeSampler =
+      configuredStack && auth.authMethod === "gemini-api-key"
+        ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))
+            ?.makeAntigravityPromptSampler
+        : undefined;
     const makePromptSampler: AntigravityAdapterOptions["makePromptSampler"] = makeSampler?.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.map((sample) =>
