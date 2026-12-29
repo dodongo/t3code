@@ -95,6 +95,21 @@ describe("ComposerUsageMeters", () => {
       .toBeVisible();
   });
 
+  it("warns on both meters when the last known limits are stale", async () => {
+    await using screen = await render(
+      <ComposerUsageMeters
+        contextWindow={null}
+        cacheHitPercent={null}
+        budget={{ ...budget(16.91), limitsStale: true }}
+      />,
+    );
+    for (const label of ["Hour: $17/$30, stale limits", "Today: $127/$200, stale limits"]) {
+      const meter = screen.getByRole("group", { name: label });
+      await expect.element(meter).toBeVisible();
+      expect(meter.element().querySelector("svg.text-warning-foreground")).toBeVisible();
+    }
+  });
+
   it("marks a partial estimate next to the bar and explains it on keyboard focus", async () => {
     const status = budget(16.91);
     const hour = { ...status.hour, coverage: "partial" as const };

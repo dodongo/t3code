@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts/usage";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeReadUsageBudget, readUsageBudget } from "./usageBudget.ts";
@@ -121,6 +122,37 @@ describe("readUsageBudget", () => {
       expect(scans).toBe(3);
       expect(disabled).toBeNull();
     }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "uses recent limits on timeout but always scans fresh spend and discards expired limits",
+    () =>
+      Effect.gen(function* () {
+        const poll = yield* makeReadUsageBudget;
+        const settings = { ...DEFAULT_SERVER_SETTINGS, usageBudgetCommand: command };
+        const scan = () => Effect.succeed(summary);
+        const stalled = poll(settings, scan).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.never),
+          ),
+        );
+        yield* TestClock.setTime(Date.parse(summary.readAt));
+        expect(
+          (yield* poll(settings, () => Effect.succeed({ ...summary, buckets: [] })))?.day.costUsd,
+        ).toBe(0);
+        const [stale] = yield* Effect.all([stalled, TestClock.adjust("5 seconds")], {
+          concurrency: 2,
+        });
+        expect(stale?.day).toMatchObject({ costUsd: 25, hardLimitUsd: 200 });
+        expect(stale?.limitsStale).toBe(true);
+        expect((yield* poll(settings, scan))?.limitsStale).toBeUndefined();
+        yield* TestClock.adjust("5 minutes");
+        const [error] = yield* Effect.all([Effect.flip(stalled), TestClock.adjust("5 seconds")], {
+          concurrency: 2,
+        });
+        expect(error.detail).toBe(`${process.execPath} did not finish`);
+      }).pipe(DateTime.withCurrentZoneNamed("UTC"), Effect.provide(NodeServices.layer)),
   );
 
   it.effect("uses the command only for limits, not spend, coverage, reset or cache rate", () =>

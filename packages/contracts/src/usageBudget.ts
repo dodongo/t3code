@@ -25,6 +25,7 @@ export const UsageBudgetStatus = Schema.Struct({
   /** Since local midnight. */
   day: Schema.Struct({ ...UsageBudgetWindow.fields, resetsAt: IsoDateTime }),
   overrideUntil: Schema.NullOr(IsoDateTime),
+  limitsStale: Schema.optionalKey(Schema.Boolean),
   /** Cache reads as a share of today's prompt tokens; null before the first response. */
   cacheHitPercent: Schema.NullOr(
     Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),

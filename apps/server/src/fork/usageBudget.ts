@@ -8,8 +8,10 @@ import {
 } from "@t3tools/contracts/usageBudget";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -29,6 +31,10 @@ const decodePolicy = Schema.decodeUnknownEffect(
     }),
   ),
 );
+type RecentLimits = {
+  command: ReadonlyArray<string>;
+  saved?: { expiresAt: number; hour: typeof Limits.Type; day: typeof Limits.Type };
+};
 const STDERR_DETAIL_LIMIT = 500;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -60,11 +66,12 @@ function estimate(limits: typeof Limits.Type, summary: UsageSummary) {
 export const readUsageBudget = Effect.fn("readUsageBudget")(function* (
   command: ReadonlyArray<string>,
   readSummary: UsageService["Service"]["readSummary"],
+  recent: RecentLimits = { command },
 ) {
   const [program, ...args] = command;
   if (program === undefined) return null;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const { stdout, stderr, exitCode } = yield* Effect.scoped(
+  const result = yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(ChildProcess.make(program, args, { stdin: "ignore" }));
       const [stdout, stderr, exitCode] = yield* Effect.all(
@@ -78,22 +85,34 @@ export const readUsageBudget = Effect.fn("readUsageBudget")(function* (
       return { stdout, stderr, exitCode: Number(exitCode) };
     }),
   ).pipe(
-    Effect.timeout("5 seconds"),
+    Effect.timeoutOption("5 seconds"),
     Effect.mapError(
       (cause) => new UsageBudgetError({ detail: `${program} did not finish`, cause }),
     ),
   );
-  if (exitCode !== 0) {
-    const reason = stderr.trim().slice(0, STDERR_DETAIL_LIMIT);
-    return yield* new UsageBudgetError({
-      detail: `${program} exited with ${exitCode}${reason === "" ? "" : `: ${reason}`}`,
-    });
+  const checkedAt = yield* Clock.currentTimeMillis;
+  let policy;
+  if (Option.isNone(result)) {
+    if (!recent.saved || checkedAt >= recent.saved.expiresAt) {
+      return yield* new UsageBudgetError({ detail: `${program} did not finish` });
+    }
+    policy = { ...recent.saved, overrideUntil: null };
+  } else {
+    const { stdout, stderr, exitCode } = result.value;
+    delete recent.saved;
+    if (exitCode !== 0) {
+      const reason = stderr.trim().slice(0, STDERR_DETAIL_LIMIT);
+      return yield* new UsageBudgetError({
+        detail: `${program} exited with ${exitCode}${reason === "" ? "" : `: ${reason}`}`,
+      });
+    }
+    policy = yield* decodePolicy(stdout).pipe(
+      Effect.mapError(
+        (cause) => new UsageBudgetError({ detail: `${program} printed an unknown status`, cause }),
+      ),
+    );
+    recent.saved = { expiresAt: checkedAt + 5 * 60_000, hour: policy.hour, day: policy.day };
   }
-  const policy = yield* decodePolicy(stdout).pipe(
-    Effect.mapError(
-      (cause) => new UsageBudgetError({ detail: `${program} printed an unknown status`, cause }),
-    ),
-  );
   const now = yield* DateTime.nowInCurrentZone;
   const midnight = DateTime.startOf(now, "day");
   const today = UsageDay.make(DateTime.formatIsoDate(now));
@@ -139,18 +158,28 @@ export const readUsageBudget = Effect.fn("readUsageBudget")(function* (
     hour,
     day: { ...day, resetsAt: DateTime.formatIso(DateTime.add(midnight, { days: 1 })) },
     overrideUntil,
+    ...(Option.isNone(result) ? { limitsStale: true } : {}),
     cacheHitPercent,
   } satisfies UsageBudgetStatus;
 });
 
 export const makeReadUsageBudget = Effect.gen(function* () {
   type ReadSummary = UsageService["Service"]["readSummary"];
+  let recent: RecentLimits = { command: [] };
   const inFlight = yield* Cache.make({
     capacity: 1,
     timeToLive: 0,
     requireServicesAt: "lookup",
-    lookup: ({ settings, readSummary }: { settings: ServerSettings; readSummary: ReadSummary }) =>
-      readUsageBudget(settings.usageBudgetCommand, readSummary),
+    lookup: ({ settings, readSummary }: { settings: ServerSettings; readSummary: ReadSummary }) => {
+      const command = settings.usageBudgetCommand;
+      if (
+        command.length !== recent.command.length ||
+        command.some((arg, i) => arg !== recent.command[i])
+      ) {
+        recent = { command };
+      }
+      return readUsageBudget(command, readSummary, recent);
+    },
   });
   return (settings: ServerSettings, readSummary: ReadSummary) =>
     Cache.get(inFlight, { settings, readSummary });

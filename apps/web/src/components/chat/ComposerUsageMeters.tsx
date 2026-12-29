@@ -109,6 +109,7 @@ function BudgetMeters({ budget }: { readonly budget: UsageBudgetStatus }) {
         unit={gt`hr`}
         period={gt`Last 60 minutes`}
         window={budget.hour}
+        limitsStale={budget.limitsStale === true}
         pace={
           budget.hour.hardLimitUsd === null && budget.day.hardLimitUsd !== null
             ? budget.day.hardLimitUsd / 24
@@ -121,6 +122,7 @@ function BudgetMeters({ budget }: { readonly budget: UsageBudgetStatus }) {
         unit={gt`day`}
         period={gt`Today`}
         window={budget.day}
+        limitsStale={budget.limitsStale === true}
         details={
           <>
             <span className="text-muted-foreground">
@@ -141,6 +143,7 @@ function SpendMeter({
   unit,
   period,
   window,
+  limitsStale,
   pace = null,
   details,
 }: {
@@ -148,6 +151,7 @@ function SpendMeter({
   readonly unit: string;
   readonly period: string;
   readonly window: UsageBudgetWindow;
+  readonly limitsStale: boolean;
   readonly pace?: number | null;
   readonly details: ReactNode;
 }) {
@@ -164,6 +168,11 @@ function SpendMeter({
         : null;
   const cost = formatUsd(costUsd);
   const value = hardLimitUsd !== null ? `${cost}/${formatUsd(hardLimitUsd)}` : cost;
+  const estimate = unavailable
+    ? gt`cost estimate unavailable`
+    : partial
+      ? gt`${{ value }}, partial estimate`
+      : value;
   return (
     <Meter
       label={label}
@@ -176,15 +185,9 @@ function SpendMeter({
           : null
       }
       hideValue={!unavailable && scale !== null}
-      showWarning={partial || unavailable}
+      showWarning={partial || unavailable || limitsStale}
       value={unavailable ? unit : value}
-      ariaValue={
-        unavailable
-          ? gt`cost estimate unavailable`
-          : partial
-            ? gt`${{ value }}, partial estimate`
-            : value
-      }
+      ariaValue={limitsStale ? gt`${{ estimate }}, stale limits` : estimate}
       tooltip={
         <>
           <span className="text-foreground">
@@ -199,6 +202,9 @@ function SpendMeter({
           </span>
           {!unavailable && pace !== null ? (
             <span>{gt`Hourly pace: $${{ pace: pace.toFixed(2) }} (daily budget divided by 24, not a limit).`}</span>
+          ) : null}
+          {limitsStale ? (
+            <span className="text-warning-foreground">{gt`Limit refresh timed out. Showing the last known limits.`}</span>
           ) : null}
           {coverage !== undefined ? (
             <span className="text-warning-foreground">
