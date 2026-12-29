@@ -76,7 +76,7 @@ describe("ComposerUsageMeters", () => {
     expect(screen.container.textContent).toBe("9.6k/272k94%cachehrday");
   });
 
-  it("opens a bar-only window's details from the keyboard", async () => {
+  it("opens a capped window's details from the keyboard", async () => {
     await using screen = await render(
       <ComposerUsageMeters contextWindow={null} cacheHitPercent={null} budget={budget(16.91)} />,
     );
@@ -196,7 +196,7 @@ describe("ComposerUsageMeters", () => {
           budget={{
             ...status,
             hour: { costUsd, hardLimitUsd: null, softLimitUsd: null },
-            day: { ...status.day, hardLimitUsd: daily },
+            day: { ...status.day, costUsd: daily / 2, hardLimitUsd: daily },
           }}
         />,
       );
@@ -205,6 +205,10 @@ describe("ComposerUsageMeters", () => {
       expect(hour.querySelector<HTMLElement>(".bg-muted-foreground")?.style.width).toBe(
         `max(${percent}%, 6px)`,
       );
+      expect(
+        screen.container.querySelector<HTMLElement>('[aria-label^="Today:"] .bg-muted-foreground')
+          ?.style.width,
+      ).toBe("max(50%, 6px)");
       hour.focus();
       await expect
         .element(page.getByText(`Hourly pace: $${pace} (daily budget divided by 24, not a limit).`))
@@ -212,7 +216,7 @@ describe("ComposerUsageMeters", () => {
     },
   );
 
-  it("shows a window's spend as text when it has no limit", async () => {
+  it("shows spend as text when neither window has a limit", async () => {
     const unlimited = budget(16.91);
     await using screen = await render(
       <ComposerUsageMeters
