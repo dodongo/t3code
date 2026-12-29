@@ -26,6 +26,14 @@ const settings = Schema.decodeSync(CodexSettings)({
   launchArgs: `-c 'model_catalog_json="${state}/t3-codex/catalog.json"' -c 'model_instructions_file="${state}/t3-codex/instructions.md"'`,
 });
 const options = { instanceId, settings, environment: { HOME: home } };
+const user = "C:\\Users\\Agent Name";
+const homePath = `${user}\\.local\\state\\t3-codex`;
+const binaryPath = `${user}\\.t3\\stack\\codex-agent-stack.exe`;
+const windows = {
+  ...options,
+  settings: { ...settings, homePath, binaryPath },
+  environment: { USERPROFILE: user, HOME: home, XDG_STATE_HOME: state },
+};
 const threadId = ThreadId.make("0bf43c28-05ff-474e-b104-b5652a85afba");
 const runtimePolicy = ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
@@ -67,19 +75,76 @@ describe("codexStack", () => {
   it.effect("isolates the native Windows profile from Unix and network homes", () =>
     Effect.gen(function* () {
       const build = yield* createStack.pipe(Effect.provide(NodePath.layerWin32));
-      const user = "C:\\Users\\Agent Name";
-      const homePath = `${user}\\.local\\state\\t3-codex`;
-      const binaryPath = `${user}\\.t3\\stack\\codex-agent-stack.exe`;
-      const windows = {
-        ...options,
-        settings: { ...settings, homePath, binaryPath },
-        environment: { USERPROFILE: user, HOME: home, XDG_STATE_HOME: state },
-      };
       const stack = build(windows);
       expect(stack?.params(input).config[server]).toMatchObject({
         command: `${user}\\.t3\\stack\\codemode-mcp.exe`,
         env: { HOME: user, XDG_STATE_HOME: `${user}\\.local\\state` },
       });
+      const commonHook = {
+        handlerType: "command",
+        command: 'if defined USERPROFILE "%USERPROFILE%/.t3/stack/session-codex-compact.exe"',
+        async: false,
+        source: "sessionFlags",
+        sourcePath: "C:\\<session-flags>\\config.toml",
+        timeoutSec: 600,
+        enabled: true,
+        isManaged: false,
+        trustStatus: "trusted",
+      } as const;
+      const preCompact = {
+        ...commonHook,
+        key: "C:\\<session-flags>\\config.toml:pre_compact:0:0",
+        eventName: "preCompact",
+        matcher: "manual|auto",
+        currentHash: "sha256:613d74129d8df1650d2aff3db7df856c73378e28dabcd2d62ff5f76339b7412a",
+        displayOrder: 0,
+        additionalContextLimit: null,
+      } as const;
+      const sessionStart = {
+        ...commonHook,
+        key: "C:\\<session-flags>\\config.toml:session_start:0:0",
+        eventName: "sessionStart",
+        matcher: "compact|resume",
+        currentHash: "sha256:b6a953a8f9131592e09b9f0f327911d497b48020d2ee59530c92025a884a5c4b",
+        displayOrder: 1,
+        additionalContextLimit: 65_536,
+      } as const;
+      const userPromptSubmit = {
+        ...commonHook,
+        key: "C:\\<session-flags>\\config.toml:user_prompt_submit:0:0",
+        eventName: "userPromptSubmit",
+        command: 'if defined USERPROFILE "%USERPROFILE%/.t3/stack/turn-guard.exe" prompt',
+        matcher: null,
+        currentHash: "sha256:3b46a11674fec62372a1250a81c71ce2708731ccb5e7556d7e7bd644350fbcb0",
+        displayOrder: 2,
+        additionalContextLimit: null,
+      } as const;
+      const stop = {
+        ...commonHook,
+        key: "C:\\<session-flags>\\config.toml:stop:0:0",
+        eventName: "stop",
+        command: 'if defined USERPROFILE "%USERPROFILE%/.t3/stack/turn-guard.exe" stop',
+        matcher: null,
+        currentHash: "sha256:21a3382ec382e3e2d74b88112f19854ddf5a830cb28ef98baf4e93fe9e85f805",
+        displayOrder: 3,
+        additionalContextLimit: null,
+      } as const;
+      const accepts = stack!.acceptsHooks;
+      const hooks = [preCompact, sessionStart, userPromptSubmit, stop];
+      const entry = { cwd: homePath, hooks, warnings: [], errors: [] };
+      expect(accepts({ data: [entry] }, homePath)).toBe(true);
+      for (const invalid of [
+        hooks.slice(1),
+        ...[
+          { command: "~/.agents/core/bin/turn-guard stop" },
+          {
+            currentHash: "sha256:b0b77f151c611f26cfb952e484b856125c1bc479266d6e4cd9842235e68d8d06",
+          },
+          { trustStatus: "untrusted" as const },
+        ].map((change) => [preCompact, sessionStart, userPromptSubmit, { ...stop, ...change }]),
+      ]) {
+        expect(accepts({ data: [{ ...entry, hooks: invalid }] }, homePath)).toBe(false);
+      }
       expect(stack?.delegatedInstructionsPath).toBe(`${homePath}\\delegated-instructions.md`);
       expect(build(options)?.params(input).config[server]).toBeUndefined();
       for (const profile of ["\\\\wsl.localhost\\Ubuntu\\home\\agent", "C:relative"]) {
@@ -105,7 +170,7 @@ describe("codexStack", () => {
       );
       const select = Effect.gen(function* () {
         const build = yield* ForkHooks.codexStack;
-        return build?.(options);
+        return build?.(process.platform === "win32" ? windows : options);
       });
       expect(yield* select).toBeUndefined();
       expect(yield* select.pipe(Effect.provide(ForkHooks.noop))).toBeUndefined();

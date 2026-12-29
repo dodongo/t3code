@@ -85,35 +85,39 @@ const isIsolated = Schema.is(
 const stackHooks = [
   {
     eventName: "preCompact",
-    command: "~/.agents/core/bin/session-codex-compact",
+    executable: "session-codex-compact",
+    suffix: "",
     matcher: "manual|auto",
     additionalContextLimit: null,
     currentHash: "sha256:b23cd8f803e392218b54399ffe37378b10212b353b2a3dd7b788155364a8e7b9",
-    windowsHash: "sha256:aa3aa6d8bd0dd66c16a6f62f3fe720cf652284ad669f3057d7570bb9fc7ea706",
+    windowsHash: "sha256:613d74129d8df1650d2aff3db7df856c73378e28dabcd2d62ff5f76339b7412a",
   },
   {
     eventName: "sessionStart",
-    command: "~/.agents/core/bin/session-codex-compact",
+    executable: "session-codex-compact",
+    suffix: "",
     matcher: "compact|resume",
     additionalContextLimit: 65_536,
     currentHash: "sha256:a3a18729c528691fadc9b86b2dbb4af920d4e96c10c15dce198ad2ad062aacdb",
-    windowsHash: "sha256:153010f753fe16287888123459fa2a6ab0c4556113d71c939d167e75f6bef523",
+    windowsHash: "sha256:b6a953a8f9131592e09b9f0f327911d497b48020d2ee59530c92025a884a5c4b",
   },
   {
     eventName: "userPromptSubmit",
-    command: "~/.agents/core/bin/turn-guard prompt",
+    executable: "turn-guard",
+    suffix: " prompt",
     matcher: null,
     additionalContextLimit: null,
     currentHash: "sha256:10c32ff9236cf34ca02288e8a4c473d7933c687e6d6c046810c0569611f18baf",
-    windowsHash: "sha256:7b147158f48bdf9757b4bed7d637008f635eca008c66dcc541c5fe6abb713b67",
+    windowsHash: "sha256:3b46a11674fec62372a1250a81c71ce2708731ccb5e7556d7e7bd644350fbcb0",
   },
   {
     eventName: "stop",
-    command: "~/.agents/core/bin/turn-guard stop",
+    executable: "turn-guard",
+    suffix: " stop",
     matcher: null,
     additionalContextLimit: null,
     currentHash: "sha256:b0b77f151c611f26cfb952e484b856125c1bc479266d6e4cd9842235e68d8d06",
-    windowsHash: "sha256:4f16b3d5107ebfd11c5f11d48830680fc2ca29b7012a999dd5804ef8d5483abd",
+    windowsHash: "sha256:21a3382ec382e3e2d74b88112f19854ddf5a830cb28ef98baf4e93fe9e85f805",
   },
 ] as const;
 const acceptsHooks =
@@ -141,13 +145,8 @@ const acceptsHooks =
             hook.eventName === expected.eventName &&
             hook.command ===
               (windows
-                ? expected.command
-                    .replace(
-                      "~/.agents/core/bin/session-codex-compact",
-                      "~/.t3/stack/session-codex-compact.exe",
-                    )
-                    .replace("~/.agents/core/bin/turn-guard", "~/.t3/stack/turn-guard.exe")
-                : expected.command) &&
+                ? `if defined USERPROFILE "%USERPROFILE%/.t3/stack/${expected.executable}.exe"${expected.suffix}`
+                : `~/.agents/core/bin/${expected.executable}${expected.suffix}`) &&
             (hook.matcher ?? null) === expected.matcher &&
             (hook.additionalContextLimit ?? null) === expected.additionalContextLimit &&
             hook.currentHash === (windows ? expected.windowsHash : expected.currentHash),
