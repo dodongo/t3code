@@ -40,7 +40,9 @@ import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
 export { layer as layerUsagePricing } from "./localUsage.ts";
 export { layerInlineResults } from "./mcp/inlineResults.ts";
-export { layerVoice } from "./voice.ts";
+import { layerVoice } from "./voice.ts";
+import * as ComputerStream from "./ComputerStream.ts";
+export const layerHttp = Layer.merge(layerVoice, ComputerStream.routeLayer);
 export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
 export const layerHostPullRequests = BitbucketServerPullRequests.layer.pipe(
   Layer.provide(ProcessRunner.layer),

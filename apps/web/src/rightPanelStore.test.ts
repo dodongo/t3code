@@ -268,6 +268,19 @@ describe("rightPanelStore", () => {
     }
   });
 
+  it("reopens a single computer tab without changing another thread", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "computer");
+    store.open(refB, "files");
+    store.open(refA, "computer");
+    await reloadRightPanelStore();
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectThreadRightPanelState(byThreadKey, refA).surfaces).toEqual([
+      { id: "computer", kind: "computer" },
+    ]);
+    expect(selectThreadRightPanelState(byThreadKey, refB).activeSurfaceId).toBe("files");
+  });
+
   it("records single and bulk tab closes, newest first", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({
