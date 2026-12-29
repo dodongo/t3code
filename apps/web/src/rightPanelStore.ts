@@ -26,6 +26,7 @@ const PERSISTED_RIGHT_PANEL_KINDS = [
   "file",
   "preview",
   "device",
+  "computer",
   "terminal",
   "pull-request",
   "pull-requests",
@@ -94,6 +95,7 @@ export type RightPanelSurface =
       detailTab?: PullRequestDetailTab;
     }
   | { id: "pull-requests"; kind: "pull-requests" }
+  | { id: "computer"; kind: "computer" }
   | { id: "subagents"; kind: "subagents" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
@@ -372,6 +374,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "subagents":
       return { id: "subagents", kind };
+    case "computer":
+      return { id: "computer", kind };
     case "device":
       return { id: "device", kind };
   }

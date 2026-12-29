@@ -370,6 +370,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addComputerSurfaceStable: useStableCallback(() => {
+      if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "computer");
+    }),
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
