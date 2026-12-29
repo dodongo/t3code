@@ -193,6 +193,14 @@ describe("Antigravity setup", () => {
     await publish();
     expect(setup.openExternal).not.toHaveBeenCalled();
     const authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=fresh";
+    setup.auth = authState({
+      flowId: "retry",
+      authorizationUrl,
+      interaction: { type: "browser", id: "retry", url: authorizationUrl, requiresConsent: true },
+    });
+    await publish();
+    expect(setup.openExternal).not.toHaveBeenCalled();
+    expect(setup.respondAuth).not.toHaveBeenCalled();
     setup.auth = authState({ flowId: "retry", authorizationUrl });
     await publish();
     setup.auth = { ...setup.auth };

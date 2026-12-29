@@ -178,6 +178,7 @@ export function ProviderAuthenticationSection({
   const disabled = readOnly || pending !== null || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
+  const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
@@ -230,7 +231,6 @@ export function ProviderAuthenticationSection({
       setError(gt`This sign-in link is not a web address, so it was not opened.`);
       return;
     }
-    const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
     // Reserve tabs before awaiting consent; browsers block later opens.
     const pending = requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
     if (pending) pending.opener = null;
@@ -260,8 +260,8 @@ export function ProviderAuthenticationSection({
       !retryFlow.current ||
       retryFlow.current !== auth?.flowId ||
       auth.phase !== "waiting" ||
-      !url?.startsWith("https://accounts.google.com/") ||
-      (interaction?.type === "browser" && interaction.requiresConsent)
+      requiresConsent ||
+      !url?.startsWith("https://accounts.google.com/")
     )
       return;
     retryFlow.current = null;
@@ -353,8 +353,7 @@ export function ProviderAuthenticationSection({
                     url={url}
                     disabled={disabled}
                     onCopy={() => {
-                      if (interaction?.type === "browser" && interaction.requiresConsent)
-                        void send({ type: "browser", action: "accept" });
+                      if (requiresConsent) void send({ type: "browser", action: "accept" });
                     }}
                     onError={() => setError(gt`Could not copy the sign-in link.`)}
                   />
