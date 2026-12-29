@@ -821,6 +821,22 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* fs.writeFileString(path.join(profile, "config", "hooks.json"), "invalid");
         yield* h.refresh();
         expect((yield* h.instance.snapshot.getSnapshot).auth.type).toBe("oauth-personal");
+        expect(
+          (yield* h.readRequests).find((r) => r.method === "auth/login")?.params?.methodId,
+        ).toBe("oauth-personal");
+        const managed = yield* makeHarness({
+          config: {
+            binaryPath: "/bin/agy-agent-stack",
+            authMethod: "gemini-api-key",
+            apiKey: "not-for-stack",
+          },
+        });
+        yield* managed.refresh();
+        expect(
+          (yield* managed.readRequests).find((r) => r.method === "auth/login")?.params?.methodId,
+        ).toBe("gemini-api-key");
+        for (const launch of managed.launches) expect(launch.credentialKeys).toEqual([]);
+        yield* managed.assertClosed;
         expect(h.launches.find((launch) => launch.agent)?.profileDirectory).toBe(profile);
         expect((yield* h.instance.snapshot.getSnapshot).supportsTextGeneration).toBe(false);
         yield* h.assertClosed;

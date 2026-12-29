@@ -451,7 +451,12 @@ export const AntigravityDriver: ProviderDriver<
           gcpProject: settings.gcpProject,
           gcpLocation: settings.gcpLocation,
         };
-    const authConfigIssue = configuredStack ? null : antigravityAuthConfigIssue(auth);
+    const stackLoginBlocked = configuredStack && auth.authMethod !== "oauth-personal";
+    const authConfigIssue = configuredStack
+      ? auth.authMethod === "gemini-api-key" || auth.authMethod === "oauth-personal"
+        ? null
+        : "The Antigravity stack supports Google personal sign-in or a launcher-managed Gemini API key."
+      : antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
@@ -722,7 +727,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      if (configuredStack && auth.authMethod !== "oauth-personal" && login) return yield* stackLoginUnavailable();
+      if (stackLoginBlocked && login) return yield* stackLoginUnavailable();
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
@@ -1177,8 +1182,9 @@ export const AntigravityDriver: ProviderDriver<
           promptCapabilities: { image: true, audio: true, embeddedContext: true },
           sessionCapabilities: { list: {}, resume: {} },
         },
-        authMethods:
-          auth.authMethod === "oauth-personal" ? [{ id: "oauth-personal", name: "Log in with Google" }] : [],
+        authMethods: stackLoginBlocked
+          ? []
+          : [{ id: "oauth-personal", name: "Log in with Google" }],
         agentInfo: {
           name: "antigravity-acp",
           title: "Google Antigravity",
@@ -1189,7 +1195,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
-      authMethod: configuredStack ? "gemini-api-key" : auth.authMethod,
+      authMethod: configuredStack ? null : auth.authMethod,
       environment: processEnvironment,
       executable: acquireExecutable,
     }).pipe(
@@ -1516,7 +1522,7 @@ export const AntigravityDriver: ProviderDriver<
       auth: {
         ...authFlow.controller,
         start: (...args) =>
-          configuredStack && auth.authMethod !== "oauth-personal"
+          stackLoginBlocked
             ? Effect.fail(stackLoginUnavailable())
             : authFlow.controller.start(...args),
       },
