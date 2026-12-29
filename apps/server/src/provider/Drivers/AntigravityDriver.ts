@@ -1193,11 +1193,20 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const guestLauncher =
+      hostPlatform === "win32" &&
+      path.resolve(settings.binaryPath).toLowerCase() ===
+        path.join(userHome, ".t3", "stack", "agy.exe").toLowerCase();
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
-      authMethod: configuredStack ? null : auth.authMethod,
+      authMethod:
+        guestLauncher || (configuredStack && auth.authMethod !== "oauth-personal")
+          ? null
+          : auth.authMethod,
       environment: processEnvironment,
-      executable: acquireExecutable,
+      executable: configuredStack
+        ? installation.acquire(path.join(userHome, ".local", "bin", "agy"), processEnvironment)
+        : acquireExecutable,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

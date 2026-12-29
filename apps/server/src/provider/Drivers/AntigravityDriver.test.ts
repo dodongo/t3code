@@ -399,7 +399,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     }),
   );
   if (options.signedIn) {
-    const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+    const tokenPath = path.join(
+      stackWrapper ? path.join(profileDirectory, "agent-stack") : profileDirectory,
+      "antigravity-acp",
+      "antigravity-oauth-token",
+    );
     yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
     yield* fs.writeFileString(
       tokenPath,
@@ -2098,47 +2102,73 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
-  it.effect.skipIf(windowsHost)("stops reading usage as soon as usage access is denied", () =>
+  it.effect.skipIf(windowsHost)("never probes a Windows launcher that forwards to WSL", () =>
     Effect.gen(function* () {
-      let allowed = true;
       const h = yield* makeHarness({
-        usageAccess: Effect.sync(() => allowed),
+        config: { binaryPath: "/user/.t3/stack/agy.exe" },
+        environment: [{ name: "USERPROFILE", value: "/user" }],
+        usageAccess: Effect.succeed(true),
         signedIn: true,
         usageVersion: "1.5.22",
-        usageStdout: JSON.stringify({
-          status: "SUCCESS",
-          command: {
-            name: "usage",
-            data: {
-              groups: [
-                {
-                  name: "Gemini Models",
-                  buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.5 }],
-                },
-              ],
-            },
-          },
-        }),
-      });
-      const usageArgs = () =>
-        h.launches
-          .filter((launch) => launch.args.includes("usage"))
-          .map((launch) => launch.args.slice(-2));
-      const before = yield* usageLimitsMatching(h);
-      expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
-      expect(before.auth.email).toBe("person@example.com");
-      expect(usageArgs()).toEqual([["usage", "--json"]]);
-
-      allowed = false;
-      // A failed health check cannot publish limits, so it must not be what clears them.
-      h.controls.failResolution = true;
-      // What the registry runs when the permission changes; the clock stays inside the throttle.
-      yield* h.instance.snapshot.refreshUsage!({ fresh: true });
-      const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
-      expect(after.usageLimits?.windows).toEqual([]);
-      expect(after.auth.email).toBeUndefined();
-      expect(usageArgs()).toEqual([["usage", "--json"]]);
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      const snapshot = yield* usageLimitsMatching(h);
+      expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+      expect(snapshot.auth.email).toBeUndefined();
+      expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
       yield* h.assertClosed;
     }),
   );
+
+  for (const binaryPath of ["/bin/agy-agent-stack", ""]) {
+    it.effect.skipIf(windowsHost)(
+      `stops reading usage as soon as usage access is denied for ${binaryPath || "stock"}`,
+      () =>
+        Effect.gen(function* () {
+          let allowed = true;
+          const h = yield* makeHarness({
+            config: { binaryPath },
+            environment: [{ name: "HOME", value: "/user" }],
+            usageAccess: Effect.sync(() => allowed),
+            signedIn: true,
+            usageVersion: "1.5.22",
+            usageStdout: JSON.stringify({
+              status: "SUCCESS",
+              command: {
+                name: "usage",
+                data: {
+                  groups: [
+                    {
+                      name: "Gemini Models",
+                      buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.5 }],
+                    },
+                  ],
+                },
+              },
+            }),
+          });
+          const usageArgs = () =>
+            h.launches
+              .filter((launch) => launch.args.includes("usage"))
+              .map((launch) => launch.args.slice(-2));
+          const before = yield* usageLimitsMatching(h);
+          expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
+          expect(before.auth.email).toBe("person@example.com");
+          expect(usageArgs()).toEqual([["usage", "--json"]]);
+
+          if (binaryPath) {
+            expect(h.acquisitions.map((item) => item.binaryPath)).toContain("/user/.local/bin/agy");
+          }
+          allowed = false;
+          // A failed health check cannot publish limits, so it must not be what clears them.
+          h.controls.failResolution = true;
+          // What the registry runs when the permission changes; the clock stays inside the throttle.
+          yield* h.instance.snapshot.refreshUsage!({ fresh: true });
+          const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
+          expect(after.usageLimits?.windows).toEqual([]);
+          expect(after.auth.email).toBeUndefined();
+          expect(usageArgs()).toEqual([["usage", "--json"]]);
+          yield* h.assertClosed;
+        }),
+    );
+  }
 });
