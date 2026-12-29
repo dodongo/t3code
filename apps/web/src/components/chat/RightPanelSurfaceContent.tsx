@@ -447,7 +447,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         />
       );
     case "computer":
-      return visible ? (
+      return visible && props.activeSurfaceId === surface.id ? (
         <Suspense fallback={null}>
           <ComputerPanel key={threadRef.environmentId} environmentId={threadRef.environmentId} />
         </Suspense>
