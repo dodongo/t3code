@@ -252,17 +252,43 @@ export function ProviderAuthenticationSection({
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
 
+  const retryFlow = useRef<string | null>(null);
+  function openRetryWhenReady(button: HTMLButtonElement | null) {
+    if (
+      !button ||
+      disabled ||
+      !retryFlow.current ||
+      retryFlow.current !== auth?.flowId ||
+      auth.phase !== "waiting" ||
+      !url?.startsWith("https://accounts.google.com/") ||
+      (interaction?.type === "browser" && interaction.requiresConsent)
+    )
+      return;
+    retryFlow.current = null;
+    void openBrowser();
+  }
+
   function startSignIn(methodId?: string) {
-    void run("start", () =>
-      start({
+    void run("start", async () => {
+      retryFlow.current = null;
+      const result = await start({
         environmentId,
         input: {
           instanceId,
           callbackMode: readProviderAuthCallbackMode(environmentId),
           ...(methodId === undefined ? {} : { methodId }),
         },
-      }),
-    );
+      });
+      if (
+        provider.driver === "antigravity" &&
+        auth?.phase === "failed" &&
+        result._tag === "Success" &&
+        result.value.flowId !== auth.flowId
+      ) {
+        retryFlow.current = result.value.flowId;
+      }
+      return result;
+    });
   }
 
   async function signOut() {
@@ -314,7 +340,12 @@ export function ProviderAuthenticationSection({
             <>
               {url ? (
                 <>
-                  <Button size="sm" disabled={disabled} onClick={() => void openBrowser()}>
+                  <Button
+                    ref={openRetryWhenReady}
+                    size="sm"
+                    disabled={disabled}
+                    onClick={() => void openBrowser()}
+                  >
                     <T>Open sign-in page</T>
                     {pending === "open" ? <Spinner aria-hidden /> : <ExternalLinkIcon />}
                   </Button>

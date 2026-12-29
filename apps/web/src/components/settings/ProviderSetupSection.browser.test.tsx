@@ -21,6 +21,7 @@ const setup = vi.hoisted(() => ({
   cancelInstall: vi.fn(),
   removeInstall: vi.fn(),
   confirm: vi.fn(),
+  openExternal: vi.fn(),
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -71,7 +72,8 @@ const publish = () =>
   });
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
-  ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
+  ensureLocalApi: () =>
+    ({ dialogs: { confirm: setup.confirm }, shell: { openExternal: setup.openExternal } }) as never,
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
@@ -178,6 +180,25 @@ function resetSetup() {
 }
 
 describe("Antigravity setup", () => {
+  it("opens only the requested retry flow once, even after repeated updates", async () => {
+    resetSetup();
+    setup.auth = authState({ phase: "failed", authorizationUrl: null });
+    setup.startAuth.mockResolvedValueOnce({
+      _tag: "Success",
+      value: authState({ phase: "starting", flowId: "retry", authorizationUrl: null }),
+    });
+    await using screen = await renderSetup();
+    await screen.click("Retry sign-in");
+    setup.auth = authState();
+    await publish();
+    expect(setup.openExternal).not.toHaveBeenCalled();
+    const authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=fresh";
+    setup.auth = authState({ flowId: "retry", authorizationUrl });
+    await publish();
+    setup.auth = { ...setup.auth };
+    await publish();
+    expect(setup.openExternal).toHaveBeenCalledExactlyOnceWith(authorizationUrl);
+  });
   it("waits for verified auth after submitting a callback to the selected environment", async () => {
     resetSetup();
     const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";
