@@ -13,7 +13,9 @@ import { ForkHooks } from "./ForkHooks.ts";
 import { ForkReadModel } from "./ReadModel.ts";
 import { layerWithReadModel } from "./live.ts";
 import { mockReadModel } from "./testkit/mock-read-model.ts";
-import { makeCodexStack } from "./codexStack.ts";
+import * as NodePath from "@effect/platform-node/NodePath";
+import { codexStackWithPath as createStack } from "./codexStack.ts";
+const makeCodexStack = createStack.pipe(Effect.provide(NodePath.layerPosix));
 
 const home = "/home/agent";
 const state = `${home}/.local/state`;
@@ -62,6 +64,35 @@ const decodeBridge = Schema.decodeUnknownSync(
 );
 
 describe("codexStack", () => {
+  it.effect("isolates the native Windows profile from Unix and network homes", () =>
+    Effect.gen(function* () {
+      const build = yield* createStack.pipe(Effect.provide(NodePath.layerWin32));
+      const user = "C:\\Users\\Agent Name";
+      const homePath = `${user}\\.local\\state\\t3-codex`;
+      const binaryPath = `${user}\\.t3\\stack\\codex-agent-stack.exe`;
+      const windows = {
+        ...options,
+        settings: { ...settings, homePath, binaryPath },
+        environment: { USERPROFILE: user, HOME: home, XDG_STATE_HOME: state },
+      };
+      const stack = build(windows);
+      expect(stack?.params(input).config[server]).toMatchObject({
+        command: `${user}\\.t3\\stack\\codemode-mcp.exe`,
+        env: { HOME: user, XDG_STATE_HOME: `${user}\\.local\\state` },
+      });
+      expect(stack?.delegatedInstructionsPath).toBe(`${homePath}\\delegated-instructions.md`);
+      expect(build(options)?.params(input).config[server]).toBeUndefined();
+      for (const profile of ["\\\\wsl.localhost\\Ubuntu\\home\\agent", "C:relative"]) {
+        const invalid = {
+          ...windows,
+          environment: { USERPROFILE: profile },
+          settings: { ...windows.settings, homePath: `${profile}\\.local\\state\\t3-codex` },
+        };
+        expect(build(invalid)?.params(input).config[server]).toBeUndefined();
+      }
+    }),
+  );
+
   it.effect("selects Stack only with live fork hooks", () =>
     Effect.gen(function* () {
       const live = layerWithReadModel.pipe(

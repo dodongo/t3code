@@ -1,3 +1,4 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -88,6 +89,7 @@ const stackHooks = [
     matcher: "manual|auto",
     additionalContextLimit: null,
     currentHash: "sha256:b23cd8f803e392218b54399ffe37378b10212b353b2a3dd7b788155364a8e7b9",
+    windowsHash: "sha256:aa3aa6d8bd0dd66c16a6f62f3fe720cf652284ad669f3057d7570bb9fc7ea706",
   },
   {
     eventName: "sessionStart",
@@ -95,6 +97,7 @@ const stackHooks = [
     matcher: "compact|resume",
     additionalContextLimit: 65_536,
     currentHash: "sha256:a3a18729c528691fadc9b86b2dbb4af920d4e96c10c15dce198ad2ad062aacdb",
+    windowsHash: "sha256:153010f753fe16287888123459fa2a6ab0c4556113d71c939d167e75f6bef523",
   },
   {
     eventName: "userPromptSubmit",
@@ -102,6 +105,7 @@ const stackHooks = [
     matcher: null,
     additionalContextLimit: null,
     currentHash: "sha256:10c32ff9236cf34ca02288e8a4c473d7933c687e6d6c046810c0569611f18baf",
+    windowsHash: "sha256:7b147158f48bdf9757b4bed7d637008f635eca008c66dcc541c5fe6abb713b67",
   },
   {
     eventName: "stop",
@@ -109,37 +113,48 @@ const stackHooks = [
     matcher: null,
     additionalContextLimit: null,
     currentHash: "sha256:b0b77f151c611f26cfb952e484b856125c1bc479266d6e4cd9842235e68d8d06",
+    windowsHash: "sha256:4f16b3d5107ebfd11c5f11d48830680fc2ca29b7012a999dd5804ef8d5483abd",
   },
 ] as const;
-const acceptsHooks = ({ data }: V2HooksListResponse, cwd: string | null | undefined) => {
-  const [entry] = data;
-  if (
-    data.length !== 1 ||
-    !entry ||
-    (cwd != null && entry.cwd !== cwd) ||
-    entry.errors.length !== 0
-  ) {
-    return false;
-  }
-  const enabled = entry.hooks.filter((hook) => hook.enabled);
-  return (
-    enabled.length === stackHooks.length &&
-    stackHooks.every((expected) =>
-      enabled.some(
-        (hook) =>
-          hook.source === "sessionFlags" &&
-          hook.trustStatus === "trusted" &&
-          hook.handlerType === "command" &&
-          !hook.async &&
-          hook.eventName === expected.eventName &&
-          hook.command === expected.command &&
-          (hook.matcher ?? null) === expected.matcher &&
-          (hook.additionalContextLimit ?? null) === expected.additionalContextLimit &&
-          hook.currentHash === expected.currentHash,
-      ),
-    )
-  );
-};
+const acceptsHooks =
+  (windows: boolean) =>
+  ({ data }: V2HooksListResponse, cwd: string | null | undefined) => {
+    const [entry] = data;
+    if (
+      data.length !== 1 ||
+      !entry ||
+      (cwd != null && entry.cwd !== cwd) ||
+      entry.errors.length !== 0
+    ) {
+      return false;
+    }
+    const enabled = entry.hooks.filter((hook) => hook.enabled);
+    return (
+      enabled.length === stackHooks.length &&
+      stackHooks.every((expected) =>
+        enabled.some(
+          (hook) =>
+            hook.source === "sessionFlags" &&
+            hook.trustStatus === "trusted" &&
+            hook.handlerType === "command" &&
+            !hook.async &&
+            hook.eventName === expected.eventName &&
+            hook.command ===
+              (windows
+                ? expected.command
+                    .replace(
+                      "~/.agents/core/bin/session-codex-compact",
+                      "~/.t3/stack/session-codex-compact.exe",
+                    )
+                    .replace("~/.agents/core/bin/turn-guard", "~/.t3/stack/turn-guard.exe")
+                : expected.command) &&
+            (hook.matcher ?? null) === expected.matcher &&
+            (hook.additionalContextLimit ?? null) === expected.additionalContextLimit &&
+            hook.currentHash === (windows ? expected.windowsHash : expected.currentHash),
+        ),
+      )
+    );
+  };
 
 interface Binding {
   readonly cwd?: string;
@@ -240,12 +255,18 @@ interface CodexStackOptions {
 }
 
 export const resolveCodexStackProfile = (
-  path: Pick<Path.Path, "join" | "dirname" | "isAbsolute">,
+  path: Pick<Path.Path, "join" | "dirname" | "isAbsolute" | "sep">,
   { instanceId, settings, environment }: CodexStackOptions,
 ) => {
-  const home = environment.HOME;
-  if (instanceId !== "codex-stack" || !home?.startsWith("/")) return undefined;
-  const state = environment.XDG_STATE_HOME;
+  const windows = path.sep === "\\";
+  const home = windows ? environment.USERPROFILE : environment.HOME;
+  if (
+    instanceId !== "codex-stack" ||
+    !home ||
+    !(windows ? /^[a-z]:\\/iu.test(home) : home.startsWith("/"))
+  )
+    return undefined;
+  const state = windows ? undefined : environment.XDG_STATE_HOME;
   const stackHome = path.join(
     state?.startsWith("/") ? state : path.join(home, ".local/state"),
     "t3-codex",
@@ -278,8 +299,7 @@ export const codexStackSessionId = (threadId: string): string | undefined =>
       ? threadId
       : undefined;
 
-export const makeCodexStack = Path.Path.pipe(
-  Effect.provide(Path.layer),
+export const codexStackWithPath = Path.Path.pipe(
   Effect.map((path) => (options: CodexStackOptions) => {
     if (options.instanceId !== "codex-stack") return undefined;
     const profile = resolveCodexStackProfile(path, options);
@@ -344,7 +364,10 @@ export const makeCodexStack = Path.Path.pipe(
         const servers = codemodeServers(tools?.servers ?? []);
         const token = policy.environment?.GH_TOKEN;
         config["mcp_servers.codemode"] = {
-          command: `${profile.home}/.agents/core/bin/codemode-mcp`,
+          command: path.join(
+            profile.home,
+            path.sep === "\\" ? ".t3/stack/codemode-mcp.exe" : ".agents/core/bin/codemode-mcp",
+          ),
           args: ["--session-env", sessionVariable, "--mcp-config", servers.config],
           env: {
             ...servers.env,
@@ -442,9 +465,11 @@ export const makeCodexStack = Path.Path.pipe(
               ),
             ),
       acceptsConfig,
-      acceptsHooks,
+      acceptsHooks: acceptsHooks(path.sep === "\\"),
       needsReload,
       delegatedInstructionsPath: profile?.delegatedInstructionsPath,
     };
   }),
 );
+
+export const makeCodexStack = codexStackWithPath.pipe(Effect.provide(NodePath.layer));
