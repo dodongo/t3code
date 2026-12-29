@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
+  deriveProviderInstanceRows,
   managedInstanceLocks,
   canWriteProviderOverride,
   resolveProviderInstanceEnablement,
@@ -145,6 +146,52 @@ describe("remote operate access", () => {
 });
 
 const codex = ProviderDriverKind.make("codex");
+
+describe("Codex Stack in provider settings", () => {
+  const stock = ProviderInstanceId.make("codex");
+  const stack = ProviderInstanceId.make("codex-stack");
+  const project = ProjectId.make("project-a");
+  const noStack = ProjectId.make("project-b");
+  const settings = {
+    providerInstances: {
+      [stock]: { driver: codex, enabled: false },
+      [stack]: { driver: codex, enabled: true },
+    },
+    projectSettingsOverrides: {
+      [project]: { providerInstances: { [stock]: { enabled: true } } },
+      [noStack]: { providerInstances: { [stack]: { enabled: false } } },
+    },
+  };
+
+  it("hides only the disabled default and keeps direct links and project overrides usable", () => {
+    const rows = deriveProviderInstanceRows(settings, []);
+    expect(rows.filter((row) => row.driver === codex).map((row) => row.instanceId)).toEqual([
+      stack,
+    ]);
+    expect(deriveProviderInstanceRows(settings, [], stock)).toContainEqual(
+      expect.objectContaining({ instanceId: stock }),
+    );
+    for (const id of [project, noStack]) {
+      expect(deriveProviderInstanceRows(settings, [], undefined, [id])).toContainEqual(
+        expect.objectContaining({ instanceId: stock }),
+      );
+    }
+  });
+
+  it("keeps stock Codex when enabled or when no active Codex Stack replaces it", () => {
+    const disabled = { driver: codex, enabled: false };
+    for (const providerInstances of [
+      { [stock]: disabled },
+      { [stock]: disabled, [stack]: disabled },
+      { [stock]: disabled, [stack]: { driver: ProviderDriverKind.make("pi") } },
+      { [stock]: { driver: codex, enabled: true }, [stack]: { driver: codex } },
+    ]) {
+      expect(deriveProviderInstanceRows({ ...settings, providerInstances }, [])).toContainEqual(
+        expect.objectContaining({ instanceId: stock }),
+      );
+    }
+  });
+});
 
 const policy: ManagedPolicySummary = {
   organization: "Example Corp",
