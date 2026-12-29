@@ -7,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
-  deriveProviderInstanceRows,
+  isProviderInstanceVisible,
   managedInstanceLocks,
   canWriteProviderOverride,
   resolveProviderInstanceEnablement,
@@ -164,17 +164,11 @@ describe("Codex Stack in provider settings", () => {
   };
 
   it("hides only the disabled default and keeps direct links and project overrides usable", () => {
-    const rows = deriveProviderInstanceRows(settings, []);
-    expect(rows.filter((row) => row.driver === codex).map((row) => row.instanceId)).toEqual([
-      stack,
-    ]);
-    expect(deriveProviderInstanceRows(settings, [], stock)).toContainEqual(
-      expect.objectContaining({ instanceId: stock }),
-    );
+    expect(isProviderInstanceVisible(settings, stock, null)).toBe(false);
+    expect(isProviderInstanceVisible(settings, stack, null)).toBe(true);
+    expect(isProviderInstanceVisible(settings, stock, null, stock)).toBe(true);
     for (const id of [project, noStack]) {
-      expect(deriveProviderInstanceRows(settings, [], undefined, [id])).toContainEqual(
-        expect.objectContaining({ instanceId: stock }),
-      );
+      expect(isProviderInstanceVisible(settings, stock, [id])).toBe(true);
     }
   });
 
@@ -186,9 +180,7 @@ describe("Codex Stack in provider settings", () => {
       { [stock]: disabled, [stack]: { driver: ProviderDriverKind.make("pi") } },
       { [stock]: { driver: codex, enabled: true }, [stack]: { driver: codex } },
     ]) {
-      expect(deriveProviderInstanceRows({ ...settings, providerInstances }, [])).toContainEqual(
-        expect.objectContaining({ instanceId: stock }),
-      );
+      expect(isProviderInstanceVisible({ ...settings, providerInstances }, stock, null)).toBe(true);
     }
   });
 });

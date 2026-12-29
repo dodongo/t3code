@@ -45,6 +45,7 @@ import {
   canWriteProviderOverride,
   classifyProviderEnvironmentAccess,
   deriveProviderInstanceRows,
+  isProviderInstanceVisible,
   planProviderInstanceUpdate,
   type ProviderEnvironmentAccess,
   providerEnvironmentUnavailableText,
@@ -525,7 +526,9 @@ export function EnvironmentProviderSettings({
     },
   );
 
-  const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId, projectIds);
+  const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId).filter((row) =>
+    isProviderInstanceVisible(settings, row.instanceId, projectIds, openInstanceId),
+  );
   // A provider that was asked for but is gone is not swapped for another account.
   const openRow = rows.find(
     (row) => openInstanceId === undefined || row.instanceId === openInstanceId,
@@ -537,6 +540,19 @@ export function EnvironmentProviderSettings({
       previous: ProviderInstanceConfig,
       next: ProviderInstanceConfig,
     ) => {
+      if (
+        openInstanceId === undefined &&
+        openRow?.instanceId === instanceId &&
+        resolveProviderInstanceEnabled(previous) &&
+        !resolveProviderInstanceEnabled(next) &&
+        !isProviderInstanceVisible(
+          { ...settings, providerInstances: { ...settings.providerInstances, [instanceId]: next } },
+          instanceId,
+          projectIds,
+        )
+      ) {
+        onOpenInstance(instanceId);
+      }
       const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
         settings,
         providers: serverProviders,

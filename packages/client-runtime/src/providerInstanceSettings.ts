@@ -306,6 +306,33 @@ export const canManageProviderAccount = (
 
 const CODEX_ID = ProviderInstanceId.make("codex");
 const CODEX_STACK_ID = ProviderInstanceId.make("codex-stack");
+
+/** Keep direct links and project overrides accessible when Stack replaces disabled stock Codex. */
+export function isProviderInstanceVisible(
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  instanceId: ProviderInstanceId,
+  projectIds: readonly ProjectId[] | null,
+  targetInstanceId?: ProviderInstanceId,
+): boolean {
+  if (instanceId !== CODEX_ID || targetInstanceId === instanceId) return true;
+  const stock = settings.providerInstances?.[CODEX_ID];
+  const stack = settings.providerInstances?.[CODEX_STACK_ID];
+  if (
+    stock?.driver !== "codex" ||
+    resolveProviderInstanceEnabled(stock) ||
+    stack?.driver !== "codex" ||
+    !resolveProviderInstanceEnabled(stack)
+  )
+    return true;
+  return (
+    projectIds?.some(
+      (id) =>
+        resolveProjectProviderInstanceEnabled(settings, id, CODEX_ID) ||
+        !resolveProjectProviderInstanceEnabled(settings, id, CODEX_STACK_ID),
+    ) ?? false
+  );
+}
+
 const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 const ALWAYS_LISTED_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
@@ -321,10 +348,9 @@ export interface ProviderInstanceRow {
 
 /** Every instance Settings → Providers lists for an environment; `targetInstanceId` always shows. */
 export function deriveProviderInstanceRows(
-  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  settings: Pick<ServerSettings, "providerInstances">,
   serverProviders: ReadonlyArray<Pick<ServerProvider, "instanceId">>,
   targetInstanceId?: ProviderInstanceId,
-  projectIds?: readonly ProjectId[] | null,
 ): ReadonlyArray<ProviderInstanceRow> {
   const byDriver = new Map<ProviderDriverKind, ProviderInstanceRow[]>();
   for (const [id, instance] of Object.entries(settings.providerInstances ?? {})) {
@@ -338,19 +364,6 @@ export function deriveProviderInstanceRows(
     byDriver.set(instance.driver, list);
   }
 
-  const stock = settings.providerInstances?.[CODEX_ID];
-  const stack = settings.providerInstances?.[CODEX_STACK_ID];
-  const hideStockCodex =
-    targetInstanceId !== CODEX_ID &&
-    stock?.driver === "codex" &&
-    !resolveProviderInstanceEnabled(stock) &&
-    stack?.driver === "codex" &&
-    resolveProviderInstanceEnabled(stack) &&
-    !projectIds?.some(
-      (id) =>
-        resolveProjectProviderInstanceEnabled(settings, id, CODEX_ID) ||
-        !resolveProjectProviderInstanceEnabled(settings, id, CODEX_STACK_ID),
-    );
   const rows: ProviderInstanceRow[] = [];
   for (const definition of providerClients.definitions) {
     const driver = definition.driverKind;
@@ -370,7 +383,6 @@ export function deriveProviderInstanceRows(
     if (
       hasDefaultSlot &&
       !slotTakenByOtherDriver &&
-      !(driver === "codex" && hideStockCodex) &&
       (ALWAYS_LISTED_DRIVERS.has(driver) ||
         explicitInstance !== undefined ||
         resolveProviderInstanceEnabled({ driver }) ||

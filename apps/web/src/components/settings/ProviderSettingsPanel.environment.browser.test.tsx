@@ -253,6 +253,38 @@ describe("EnvironmentProviderSettings routing", () => {
     expect(state.updateSettings).not.toHaveBeenCalled();
   });
 
+  it("opens Stack instead of the disabled default Codex", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("codex");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver, enabled: false },
+        [ProviderInstanceId.make("codex-stack")]: { driver, enabled: true, displayName: "Stack" },
+      },
+    };
+    await using _screen = await render(panel());
+    await expect.element(page.getByRole("switch", { name: "Enable Stack" }).first()).toBeVisible();
+    await expect
+      .element(page.getByRole("switch", { name: "Enable Codex" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("keeps an implicitly selected Codex open when turning it off alongside Stack", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("codex");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver, enabled: true },
+        [ProviderInstanceId.make("codex-stack")]: { driver, enabled: true, displayName: "Stack" },
+      },
+    };
+    await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("switch", { name: "Enable Codex" }).first());
+    expect(state.openInstance).toHaveBeenCalledWith(codexId);
+  });
+
   it("updates one provider instance without sending a stale whole map", async () => {
     await setup();
     state.settings = {

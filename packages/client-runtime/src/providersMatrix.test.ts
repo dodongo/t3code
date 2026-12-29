@@ -1,5 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
@@ -83,6 +87,39 @@ const claudeRows = (environments: ReadonlyArray<ProvidersEnvironment>) =>
     );
 
 describe("provider accounts across environments", () => {
+  it("keeps disabled stock cells when another environment still lists Codex", () => {
+    const stacked = (id: string) => {
+      const env = environment(id, []);
+      const config = env.config!;
+      return {
+        ...env,
+        config: {
+          ...config,
+          settings: {
+            ...config.settings,
+            providerInstances: {
+              ...config.settings.providerInstances,
+              [ProviderInstanceId.make("codex-stack")]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                displayName: "Stack",
+              },
+            },
+          },
+        },
+      };
+    };
+    const first = stacked("first");
+    const stockRow = (other: ProvidersEnvironment) =>
+      buildProviderRows([first, other], [], null).find((row) =>
+        row.cells.some(({ instance }) => instance.instanceId === "codex"),
+      );
+    expect(stockRow(stacked("second"))).toBeUndefined();
+    const stock = stockRow(environment("second", []));
+    expect(stock?.states.get(first.environmentId)?.kind).toBe("off");
+    expect(stock?.cells).toHaveLength(2);
+  });
+
   it("shares a row only when nothing says the accounts differ", () => {
     expect(
       claudeRows([

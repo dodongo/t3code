@@ -36,6 +36,7 @@ import { providerClients } from "./providerClients.ts";
 import {
   deriveProviderInstanceRows,
   describeProviderInstance,
+  isProviderInstanceVisible,
   type ProviderInstanceEnablement,
   type ProviderInstanceRow,
   readProviderConfigText,
@@ -354,12 +355,7 @@ export function buildProviderRows(
     const { config, providers, environmentId } = environment;
     if (config === null) continue;
     const projectIds = selectedProjectIds(groups, selectedProjectKey, environmentId);
-    for (const instance of deriveProviderInstanceRows(
-      config.settings,
-      providers,
-      undefined,
-      projectIds,
-    )) {
+    for (const instance of deriveProviderInstanceRows(config.settings, providers)) {
       const provider = providers.find((entry) => entry.instanceId === instance.instanceId);
       const enablement = resolveProviderInstanceEnablement(
         config.settings,
@@ -408,7 +404,11 @@ function accountRows(
   cells: ReadonlyArray<ProviderCell>,
   environments: ReadonlyArray<ProvidersEnvironment>,
 ): ReadonlyArray<ProviderAccountRow> {
-  const matches = matchAccounts(cells);
+  const matches = matchAccounts(cells).filter((match) =>
+    match.cells.some(({ environment, instance, projectIds }) =>
+      isProviderInstanceVisible(environment.config.settings, instance.instanceId, projectIds),
+    ),
+  );
   const names = matches.map((match) => accountName(match, matches.length === 1));
   return matches.map((match, index) => {
     const first = match.cells[0]!;
