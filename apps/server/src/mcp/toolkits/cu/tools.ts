@@ -37,12 +37,12 @@ export const CuRequestFillInput = Schema.Struct({
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
   delivery_mode: Schema.optional(Schema.Literals(["background", "foreground"])),
-  session: Schema.optional(TrimmedNonEmptyString),
+  session: TrimmedNonEmptyString,
   timeoutMs: Schema.optional(
     Schema.Int.check(Schema.isGreaterThan(0))
       .check(Schema.isLessThanOrEqualTo(3_600_000))
       .annotate({
-        description: "How long to wait for the user. Default 10 minutes.",
+        description: "Wait up to 10 minutes by default, capped at 5 seconds before session expiry.",
       }),
   ),
   clientRequestId: Schema.optional(TrimmedNonEmptyString),
@@ -56,7 +56,7 @@ export const CuRequestFillResult = Schema.Struct({
 
 const CuRequestFillTool = Tool.make("cu_request_fill", {
   description:
-    "Fill one macOS login or 2FA field via a secure card, off disk and out of chat. Use `cua-driver call get_window_state` with pid and window_id for element_token or x/y. Narrow by field with query when known. Submit separately.",
+    "Fill one macOS login or 2FA field via a secure card, off disk and out of chat. Run `cua-driver call get_window_state` with pid, window_id and a unique session label. Reuse that session here for element_token or screenshot x/y. Narrow by field with query when known. Verify before submitting separately.",
   parameters: CuRequestFillInput,
   success: CuRequestFillResult,
   failure: OrchestratorMcpFailure,

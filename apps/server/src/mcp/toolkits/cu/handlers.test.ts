@@ -33,6 +33,7 @@ const runTool = <Name extends "cu_request_fill">(
   input: Record<string, unknown>,
   options: {
     readonly platform?: NodeJS.Platform;
+    readonly expiresInSeconds?: number;
     readonly onCall?: (
       tool: string,
       args: Readonly<Record<string, unknown>>,
@@ -67,6 +68,12 @@ const runTool = <Name extends "cu_request_fill">(
           CuaDriver.CuaDriver.of({
             platform: options.platform ?? "darwin",
             call: (tool, args, opts) => {
+              if (tool === "get_session") {
+                expect(args).toEqual({ session: input.session });
+                return Effect.succeed({
+                  result: { state: "active", expires_in_seconds: options.expiresInSeconds ?? 299 },
+                });
+              }
               calls.push({ tool, args, ...(opts === undefined ? {} : { opts }) });
               if (options.onCall) return options.onCall(tool, args, opts);
               return Effect.succeed({ result: { ok: true } });
@@ -97,7 +104,7 @@ it.effect("cu_request_fill rejects non-macOS hosts", () =>
   Effect.gen(function* () {
     const failure = yield* runTool(
       "cu_request_fill",
-      { label: "Password", reason: "Sign in", pid: 123 },
+      { label: "Password", reason: "Sign in", pid: 123, session: "login" },
       { platform: "linux" },
     ).pipe(Effect.flip);
     expect(failure).toBeInstanceOf(OrchestratorMcpFailure);
@@ -114,7 +121,16 @@ it("isBlockedBrowserTool blocks Chrome browser_* and get_browser_state tools", (
 
 it.effect("cu_request_fill validates target before opening a secret card", () =>
   Effect.gen(function* () {
+    const unnamed = yield* runTool("cu_request_fill", {
+      label: "App password",
+      reason: "Sign in",
+      pid: 123,
+      element_token: "s00000001:5",
+    }).pipe(Effect.flip);
+    expect(unnamed.message).toContain("session");
+
     const failure = yield* runTool("cu_request_fill", {
+      session: "login",
       label: "App password",
       reason: "Sign in",
       pid: 123,
@@ -157,6 +173,20 @@ it.effect(
     }),
 );
 
+it.effect("cu_request_fill limits the card to the remaining session lifetime", () =>
+  Effect.gen(function* () {
+    const input = { label: "Code", reason: "Verify", pid: 123, session: "login", x: 5, y: 10 };
+    const expiring = yield* runTool("cu_request_fill", input, { expiresInSeconds: 5 });
+    expect(expiring.asked).toEqual([]);
+    expect(expiring.calls).toEqual([]);
+    expect(expiring.result).toMatchObject({ status: "fill_failed" });
+    const active = yield* runTool("cu_request_fill", input, { expiresInSeconds: 45 });
+    expect(active.asked).toMatchObject([{ timeoutMs: 40_000 }]);
+    const shorter = yield* runTool("cu_request_fill", { ...input, timeoutMs: 10_000 });
+    expect(shorter.asked).toMatchObject([{ timeoutMs: 10_000 }]);
+  }),
+);
+
 const rejectWithSecret = Effect.fail(
   new OrchestratorMcpFailure({
     code: "orchestration_error",
@@ -173,6 +203,7 @@ it.effect("cu_request_fill supports set_value and never leaks the secret on fill
         reason: "Enter token",
         mode: "set_value",
         pid: 123,
+        session: "login",
         element_token: "s00000001:9",
       },
       {
@@ -180,13 +211,13 @@ it.effect("cu_request_fill supports set_value and never leaks the secret on fill
       },
     );
     expect(calls.map((call) => call.tool)).toEqual(["set_value"]);
-    expect(calls[0]?.args).toMatchObject({ value: "super-secret-value" });
+    expect(calls[0]?.args).toMatchObject({ session: "login", value: "super-secret-value" });
     expect(result).toMatchObject({ status: "fill_failed" });
     expect(JSON.stringify(result)).not.toContain("super-secret-value");
   }),
 );
 
-it.effect("cu_request_fill skips cua-driver when user declines the card", () =>
+it.effect("cu_request_fill skips filling when user declines the card", () =>
   Effect.gen(function* () {
     const { result, calls } = yield* runTool(
       "cu_request_fill",
@@ -194,6 +225,7 @@ it.effect("cu_request_fill skips cua-driver when user declines the card", () =>
         label: "Password",
         reason: "Unlock",
         pid: 123,
+        session: "login",
         element_token: "s00000001:5",
       },
       {
@@ -242,7 +274,13 @@ it.effect("cu_request_fill reports one failure without the secret when both meth
   Effect.gen(function* () {
     const { result, calls, asked } = yield* runTool(
       "cu_request_fill",
-      { label: "Password", reason: "Unlock", pid: 123, element_token: "s00000001:5" },
+      {
+        label: "Password",
+        reason: "Unlock",
+        pid: 123,
+        session: "login",
+        element_token: "s00000001:5",
+      },
       { onCall: () => rejectWithSecret },
     );
     expect(result).toMatchObject({ status: "fill_failed" });
@@ -256,11 +294,20 @@ it.effect("cu_request_fill does not set a value without an element_token", () =>
   Effect.gen(function* () {
     const { result, calls } = yield* runTool(
       "cu_request_fill",
-      { label: "Password", reason: "Unlock", pid: 123, window_id: 456, x: 10, y: 20 },
+      {
+        label: "Password",
+        reason: "Unlock",
+        pid: 123,
+        session: "login",
+        window_id: 456,
+        x: 10,
+        y: 20,
+      },
       { onCall: () => rejectWithSecret },
     );
     expect(result).toMatchObject({ status: "fill_failed" });
     expect(calls.map((call) => call.tool)).toEqual(["type_text"]);
+    expect(calls[0]?.args.session).toBe("login");
   }),
 );
 
@@ -268,7 +315,13 @@ it.effect("cu_request_fill does not set a value after typing times out", () =>
   Effect.gen(function* () {
     const { result, calls } = yield* runTool(
       "cu_request_fill",
-      { label: "Password", reason: "Unlock", pid: 123, element_token: "s00000001:5" },
+      {
+        label: "Password",
+        reason: "Unlock",
+        pid: 123,
+        session: "login",
+        element_token: "s00000001:5",
+      },
       { onCall: () => Effect.fail(new CuaDriver.CuaCallTimedOut({ message: "timed out" })) },
     );
     expect(result).toMatchObject({ status: "fill_failed" });
