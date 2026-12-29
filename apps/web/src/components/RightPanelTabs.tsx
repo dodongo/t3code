@@ -1,3 +1,4 @@
+import { useComputerAvailable } from "../state/computer";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -360,6 +361,22 @@ function SurfaceMenuItem(props: {
   return <DisabledReasonTooltip reason={props.disabledReason} trigger={item} />;
 }
 
+function computerActions(onClick: (() => void) | undefined) {
+  return onClick
+    ? [
+        {
+          label: msg("Computer"),
+          description: msg("View the shared environment desktop."),
+          icon: Monitor,
+          shortcut: "C",
+          available: true,
+          disabledReason: "",
+          onClick: onClick,
+        },
+      ]
+    : [];
+}
+
 function RightPanelEmptyState(props: {
   open: boolean;
   onAddBrowser: () => void;
@@ -451,19 +468,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddComputer
-      ? [
-          {
-            label: msg("Computer"),
-            description: msg("View the shared environment desktop."),
-            icon: Monitor,
-            shortcut: "C",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddComputer,
-          },
-        ]
-      : []),
+    ...computerActions(props.onAddComputer),
     ...(props.onAddSubagents
       ? [
           {
@@ -1334,6 +1339,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     endId: string;
   } | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
+  const computerAvailable = useComputerAvailable(
+    props.open !== false &&
+      props.onAddComputer &&
+      (addSurfaceMenuOpen || props.activeSurfaceId === null)
+      ? (props.environmentId ?? undefined)
+      : undefined,
+  );
+  const onAddComputer = computerAvailable ? props.onAddComputer : undefined;
   const [tabScrollState, setTabScrollState] = useState({
     hasOverflow: false,
     canScrollLeft: false,
@@ -1454,19 +1467,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddComputer
-      ? [
-          {
-            label: msg("Computer"),
-            description: msg("View the shared environment desktop."),
-            icon: Monitor,
-            shortcut: "C",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddComputer,
-          },
-        ]
-      : []),
+    ...computerActions(onAddComputer),
     ...(props.onAddSubagents
       ? [
           {
@@ -2037,7 +2038,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
-            onAddComputer={props.onAddComputer}
+            onAddComputer={onAddComputer}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}

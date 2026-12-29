@@ -1,11 +1,23 @@
 import { T } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import RFB from "@novnc/novnc";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { readComputerUrl } from "../../state/computer";
 
-export function ComputerPanel({ environmentId }: { environmentId: EnvironmentId }) {
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isWindowInView, subscribeWindowInView } from "../../lib/documentActivity";
+
+export function ComputerPanel(props: { environmentId: EnvironmentId }) {
+  const view = useOwnerWindow();
+  const visible = useSyncExternalStore(
+    (listener) => subscribeWindowInView(listener, view),
+    () => isWindowInView(view),
+  );
+  return visible ? <ComputerSession {...props} /> : null;
+}
+
+function ComputerSession({ environmentId }: { environmentId: EnvironmentId }) {
   const client = useRef<RFB | null>(null);
   const [attempt, retry] = useState(0);
   const [state, setState] = useState<"connecting" | "viewing" | "controlling" | "error">(
