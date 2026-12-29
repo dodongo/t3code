@@ -308,6 +308,7 @@ export const makeCodexStack = Path.Path.pipe(
         project_root_markers: [],
         projects: { [input.projectPath]: { trust_level: "untrusted" } },
         "features.async_compaction": false,
+        "features.concurrent_reasoning_summaries": true,
         "tools.update_plan.enabled": false,
         ...(input.reasoningEffort === undefined
           ? {}

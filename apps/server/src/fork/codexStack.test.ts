@@ -346,6 +346,7 @@ describe("codexStack", () => {
           project_root_markers: [],
           projects: { "/resolved/project": { trust_level: "untrusted" } },
           "features.async_compaction": false,
+          "features.concurrent_reasoning_summaries": true,
           "tools.update_plan.enabled": false,
           model_reasoning_effort: "high",
           [server]: {
