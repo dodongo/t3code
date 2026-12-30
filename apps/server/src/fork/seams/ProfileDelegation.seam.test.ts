@@ -2444,6 +2444,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       Effect.gen(function* () {
         let launching = false;
         const unavailable = yield* Ref.make(["gpt-5.4"]);
+        const delegationPreflight = {
+          command: ["check-provider"],
+          targets: [{ providerInstanceId: ProviderInstanceId.make("pi") }],
+        } as const;
         const { service, scope, serverSettings, otherPi, orchestration } =
           yield* delegationFixture.pipe(
             Effect.provideService(ForkHooks, {
@@ -2451,7 +2455,14 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery: () => Effect.void,
               runtimeInstructions: () => Effect.undefined,
-              profileUnavailable: ({ model, provider, providerInstanceId, retryScope }) => {
+              profileUnavailable: ({
+                model,
+                provider,
+                providerInstanceId,
+                retryScope,
+                preflight,
+              }) => {
+                assert.deepEqual(preflight, delegationPreflight);
                 assert.equal(provider?.instanceId, providerInstanceId);
                 assert.equal(retryScope !== undefined, launching);
                 return Ref.get(unavailable).pipe(
@@ -2462,6 +2473,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           );
         const { delegation } = yield* serverSettings.getSettings;
         yield* serverSettings.updateSettings({
+          delegationPreflight,
           delegation: {
             ...delegation,
             profiles: {

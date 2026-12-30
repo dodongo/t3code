@@ -353,6 +353,7 @@ export function makeProfileRoutes(
           );
           if (profileUnavailable !== undefined) {
             const reason = yield* profileUnavailable({
+              preflight: settings.delegationPreflight,
               profile: profileName,
               providerInstanceId: instanceId,
               model,

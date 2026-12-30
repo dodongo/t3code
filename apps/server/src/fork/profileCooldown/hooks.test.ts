@@ -4,6 +4,7 @@ import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimit
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
@@ -106,6 +107,50 @@ const selection = {
 const limit = { class: "usage_limit", resetAt: DateTime.formatIso(at(120)) } as const;
 
 describe("makeProfileCooldownHooks", () => {
+  it.effect("skips only matching routes when a shared provider check fails", () =>
+    withHooks([], 0, (hooks) =>
+      Effect.gen(function* () {
+        const targets = [
+          { providerInstanceId: instance, modelPrefix: "amazon-bedrock/" },
+          { providerInstanceId: claude.instanceId },
+        ] as const;
+        const check = (providerInstanceId: ProviderInstanceId, model: string, exit = 1) =>
+          hooks.profileUnavailable!({
+            profile: "reviewer",
+            providerInstanceId,
+            model,
+            preflight: { targets, command: [process.execPath, "-e", `process.exit(${exit})`] },
+          });
+        expect(yield* check(instance, "amazon-bedrock/sol")).toContain("preflight");
+        expect(yield* check(claude.instanceId, "opus")).toContain("preflight");
+        expect(yield* check(instance, "openai-codex/sol")).toBeUndefined();
+        expect(
+          yield* check(ProviderInstanceId.make("codex-stack"), "amazon-bedrock/sol"),
+        ).toBeUndefined();
+        expect(yield* check(instance, "amazon-bedrock/sol", 0)).toBeUndefined();
+      }),
+    ),
+  );
+  it.effect("bounds a stalled preflight and reuses the failure for another profile", () =>
+    withHooks([], 0, (hooks) =>
+      Effect.gen(function* () {
+        const check = (profile: string) =>
+          hooks.profileUnavailable!({
+            ...selection,
+            profile,
+            preflight: {
+              command: [process.execPath, "-e", "setTimeout(() => {}, 30000)"],
+              targets: [{ providerInstanceId: claude.instanceId }],
+            },
+          });
+        const checking = yield* Effect.forkChild(check("coworker"));
+        yield* TestClock.adjust("7 seconds");
+        expect(yield* Fiber.join(checking)).toContain("preflight");
+        expect(yield* check("reviewer")).toContain("preflight");
+      }),
+    ),
+  );
+
   it.effect("lets one launch, not a capability lookup, claim a newer Claude allowance", () =>
     withHooks(
       [5, 4, 3, 2, 1, 0].map((minute) => failed(minute, limit)),

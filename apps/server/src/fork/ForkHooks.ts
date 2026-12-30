@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -127,6 +128,7 @@ interface ForkHooksShape {
   }) => Effect.Effect<void, ForkRefusal>;
   /** Why a profile should not start a run on this provider instance now, or undefined when it may. */
   readonly profileUnavailable?: (input: {
+    readonly preflight?: ServerSettings["delegationPreflight"];
     readonly profile: string;
     readonly providerInstanceId: ProviderInstanceId;
     readonly model: string;

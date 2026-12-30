@@ -1,6 +1,10 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { ServerSettings, ServerSettingsPatch } from "../settings.ts";
+import {
+  requiredScopesForServerSettingsPatch,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "../settings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
@@ -130,6 +134,25 @@ describe("fork server settings", () => {
     };
     expect(decodeServerSettings(input).delegation).not.toHaveProperty("idleCheck");
     expect(decodeServerSettingsPatch(input).delegation).not.toHaveProperty("idleCheck");
+  });
+
+  it("restricts preflight commands to provider managers and rejects empty targets and commands", () => {
+    const command = ["check", "--quiet"];
+    const targets = [{ providerInstanceId: "pi", modelPrefix: "remote/" }];
+    for (const delegationPreflight of [{ command, targets }, null]) {
+      const input = { delegationPreflight };
+      const patch = decodeServerSettingsPatch(input);
+      expect(requiredScopesForServerSettingsPatch(patch)).toEqual(["providers:manage"]);
+      expect(encodeServerSettingsPatch(patch)).toEqual(input);
+      expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
+    }
+    for (const delegationPreflight of [
+      { command: [], targets },
+      { command, targets: [] },
+    ]) {
+      expect(() => decodeServerSettingsPatch({ delegationPreflight })).toThrow();
+      expect(() => decodeServerSettings({ delegationPreflight })).toThrow();
+    }
   });
 
   it("round-trips usage budget settings and patches", () => {

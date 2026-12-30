@@ -4,6 +4,9 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { usageReports } from "@t3tools/provider-core/server/usageLimits";
 import { windowLimitsModel } from "@t3tools/shared/usageLimits";
+import * as Cache from "effect/Cache";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
@@ -34,10 +37,38 @@ const CHECKED_KINDS: ReadonlySet<string> = new Set([
  */
 export const makeProfileCooldownHooks = Effect.gen(function* () {
   const store = yield* ForkReadModel;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const probes = yield* Cache.make({
+    capacity: 1,
+    timeToLive: "10 seconds",
+    lookup: ([program, ...args]: readonly [string, ...string[]]) =>
+      spawner
+        .exitCode(
+          ChildProcess.make(program, args, {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            forceKillAfter: "1 second",
+          }),
+        )
+        .pipe(
+          Effect.timeout("7 seconds"),
+          Effect.match({ onFailure: () => false, onSuccess: (code) => code === 0 }),
+        ),
+  });
   const reservations = new Set<string>();
   const profileUnavailable: NonNullable<ForkHooks["Service"]["profileUnavailable"]> = Effect.fn(
     "ProfileCooldown.profileUnavailable",
-  )(function* ({ profile, providerInstanceId, model, provider, retryScope }) {
+  )(function* ({ profile, providerInstanceId, model, provider, retryScope, preflight }) {
+    if (
+      preflight?.targets.some(
+        (target) =>
+          target.providerInstanceId === providerInstanceId &&
+          model.startsWith(target.modelPrefix ?? ""),
+      ) &&
+      !(yield* Cache.get(probes, preflight.command))
+    )
+      return "Provider preflight failed.";
     const key = `${profile.length}:${profile}${providerInstanceId.length}:${providerInstanceId}${model}`;
     const reserved = reservations.has(key);
     const now = yield* DateTime.now;

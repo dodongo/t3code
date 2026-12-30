@@ -157,6 +157,21 @@ export const DelegationSettings = Schema.Struct({
 );
 export type DelegationSettings = typeof DelegationSettings.Type;
 
+const DelegationPreflight = Schema.NullOr(
+  Schema.Struct({
+    command: Schema.NonEmptyArray(TrimmedNonEmptyString),
+    targets: Schema.NonEmptyArray(
+      Schema.Struct({
+        providerInstanceId: ProviderInstanceId,
+        modelPrefix: Schema.optionalKey(TrimmedNonEmptyString),
+      }),
+    ),
+  }),
+).annotate({
+  description:
+    "Read-only host command run before selecting matching delegation routes. Only exit 0 permits the route. Results are shared for ten seconds. Set null to disable.",
+});
+
 const UsageBudgetCommand = Schema.Array(TrimmedNonEmptyString);
 
 const ProviderPinCommand = Schema.Array(TrimmedNonEmptyString).annotate({
@@ -187,6 +202,7 @@ export const forkServerSettingsFields = {
   delegation: DelegationSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed({ providerByVendor: {}, profiles: {} })),
   ),
+  delegationPreflight: Schema.optionalKey(DelegationPreflight),
   usageBudgetCommand: UsageBudgetCommand.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   threadDeleteFolders: ThreadDeleteFolders.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   providerPinCommand: ProviderPinCommand.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -196,6 +212,7 @@ export const forkServerSettingsPatchFields = {
   mcpAppAllowedServers: forkServerSettingsFields.mcpAppAllowedServers,
   agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
   delegation: Schema.optionalKey(DelegationSettings),
+  delegationPreflight: forkServerSettingsFields.delegationPreflight,
   usageBudgetCommand: Schema.optionalKey(UsageBudgetCommand),
   threadDeleteFolders: Schema.optionalKey(ThreadDeleteFolders),
   providerPinCommand: Schema.optionalKey(ProviderPinCommand),

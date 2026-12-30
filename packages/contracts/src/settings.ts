@@ -1828,6 +1828,7 @@ export const ServerSettings = Schema.Struct({
   usageLimitSources: Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  delegationPreflight: forkServerSettingsFields.delegationPreflight,
   usageBudgetCommand: forkServerSettingsFields.usageBudgetCommand,
   threadDeleteFolders: forkServerSettingsFields.threadDeleteFolders,
   providerPinCommand: forkServerSettingsFields.providerPinCommand,
@@ -2567,6 +2568,7 @@ export const ServerSettingsPatch = Schema.Struct({
   usageLimitSources: Schema.optionalKey(
     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
   ),
+  delegationPreflight: forkServerSettingsPatchFields.delegationPreflight,
   usageBudgetCommand: forkServerSettingsPatchFields.usageBudgetCommand,
   threadDeleteFolders: forkServerSettingsPatchFields.threadDeleteFolders,
   providerPinCommand: forkServerSettingsPatchFields.providerPinCommand,
@@ -2658,6 +2660,7 @@ export function requiredScopesForServerSettingsPatch(
       key === "autoUpdateProviders" ||
       // These are commands T3 runs, like a provider binary.
       key === "providerPinCommand" ||
+      key === "delegationPreflight" ||
       key === "usageBudgetCommand" ||
       key === "mcpServers"
     ) {

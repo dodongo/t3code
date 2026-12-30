@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { makeRelaySnooze } from "./relaySnooze.ts";
 import { makeAutomationSnooze } from "./automationSnooze.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -116,7 +117,9 @@ const makeLayer = (
     }),
   );
 
-export const layerWithReadModel = makeLayer(Effect.undefined);
+export const layerWithReadModel = makeLayer(Effect.undefined).pipe(
+  Layer.provide(NodeServices.layer),
+);
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
