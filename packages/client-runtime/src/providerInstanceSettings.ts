@@ -308,6 +308,10 @@ export const canManageProviderAccount = (
 const CODEX_ID = ProviderInstanceId.make("codex");
 const CODEX_STACK_ID = ProviderInstanceId.make("codex-stack");
 
+export function hasCodexStack(settings: Pick<ServerSettings, "providerInstances">): boolean {
+  return settings.providerInstances?.[CODEX_STACK_ID]?.driver === "codex";
+}
+
 /** Keep direct links and project overrides accessible when Stack replaces disabled stock Codex. */
 export function isProviderInstanceVisible(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,

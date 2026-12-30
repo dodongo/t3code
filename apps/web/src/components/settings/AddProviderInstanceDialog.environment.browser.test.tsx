@@ -108,6 +108,25 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("does not offer standalone Codex on a Codex Stack computer", async () => {
+    setup();
+    settingsHooks.read.mockReturnValue({
+      providerInstances: {
+        codex: { driver: "codex", enabled: false },
+        "codex-stack": { driver: "codex", enabled: true, displayName: "Codex Stack" },
+      },
+    });
+    await using _screen = await render(dialog());
+    const tiles = [...document.querySelectorAll('[role="radio"]')];
+    expect(tiles.map((tile) => tile.textContent?.replace(/Added$/, "")).sort()).toEqual([
+      "Antigravity",
+      "Claude",
+      "Pi",
+    ]);
+    await click("Next");
+    expect(document.body.textContent).not.toContain("Codex CLI");
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({

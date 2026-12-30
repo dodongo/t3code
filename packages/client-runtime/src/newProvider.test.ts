@@ -74,6 +74,25 @@ describe("new provider", () => {
     expect(agents).toEqual([]);
   });
 
+  it("only adds standalone Codex or ChatGPT to computers without Codex Stack", () => {
+    const stack = environment("stack", {
+      "codex-stack": { driver: ProviderDriverKind.make("codex") },
+    });
+    const other = environment("other");
+    const choices = (...environments: ProvidersEnvironment[]) => {
+      const { featured, more } = newProviderOptions(environments);
+      return [...featured, ...more].filter((option) => option.driverKind === "codex");
+    };
+    expect(choices(stack)).toEqual([]);
+    const mixed = choices(stack, other);
+    expect(mixed.map(({ key }) => key)).toEqual(["codex", "chatgpt"]);
+    for (const option of mixed) {
+      const form = chooseNewProvider(newProviderForm([stack]), option, uuid);
+      expect(view(form, stack).targets.chosen).toEqual([]);
+      expect(view(form, stack).targets.listed[0]?.blocked).not.toBeNull();
+    }
+  });
+
   it("adds a signed-in config folder as another account, with an ID free on every environment", () => {
     const work = { driver: claude.driverKind, displayName: "Work" };
     const mac = environment("mac");

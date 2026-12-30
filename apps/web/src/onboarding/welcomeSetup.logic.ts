@@ -13,6 +13,7 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import { AGENT_STACK_IDENTITIES } from "@t3tools/shared/agentStack";
 
 import {
+  hasCodexStack,
   readCodexSetupMode,
   withProviderEnabled,
 } from "@t3tools/client-runtime/provider-instance-settings";
@@ -278,7 +279,7 @@ export function agentStackSignInEntries(
   settings: ComputerSettings | undefined,
   allowed: (driver: ProviderDriverKind) => boolean,
 ) {
-  if (settings?.providerInstances[ProviderInstanceId.make("codex-stack")]?.driver !== "codex") {
+  if (!settings || !hasCodexStack(settings)) {
     return null;
   }
   return AGENT_STACK_IDENTITIES.map(([identity, kind, name]) => {

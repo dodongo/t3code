@@ -45,6 +45,7 @@ import { deriveAvailableInstanceId, deriveInstanceId } from "./providerInstanceI
 import {
   canManageProviderAccount,
   describeProviderInstance,
+  hasCodexStack,
   managedInstanceLocks,
   managedProviderEnableDenial,
   readProviderConfigText,
@@ -249,7 +250,7 @@ export const newProviderEnvironments = (
 export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironment>) {
   const allowed = (option: NewProviderOption) =>
     environments.some(
-      ({ config }) => config !== null && newProviderDenial(config.managedPolicy, option) === null,
+      (environment) => isReady(environment) && newProviderLock(environment, option) === null,
     );
   const options = (featured: boolean) =>
     NEW_PROVIDER_DEFINITIONS.filter((definition) => (definition.featured !== false) === featured)
@@ -289,6 +290,13 @@ function newProviderLock(
 ) {
   if (!environment.canManage) {
     return msg("This session can view providers but can't change their settings.");
+  }
+  if (
+    option.driverKind === CODEX_DRIVER &&
+    environment.config &&
+    hasCodexStack(environment.config.settings)
+  ) {
+    return msg("Already added");
   }
   return newProviderDenial(environment.config?.managedPolicy, option);
 }

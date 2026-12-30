@@ -45,6 +45,7 @@ import {
   canWriteProviderOverride,
   classifyProviderEnvironmentAccess,
   deriveProviderInstanceRows,
+  hasCodexStack,
   isProviderInstanceVisible,
   planProviderInstanceUpdate,
   type ProviderEnvironmentAccess,
@@ -765,9 +766,7 @@ export function EnvironmentProviderSettings({
               label={gt`Refresh provider status`}
             />
             <ProviderUpdatesAction />
-            {!readOnly &&
-            canManageProviders &&
-            Object.hasOwn(settings.providerInstances, "codex-stack") ? (
+            {!readOnly && canManageProviders && hasCodexStack(settings) ? (
               <Button
                 size="xs"
                 variant="outline"

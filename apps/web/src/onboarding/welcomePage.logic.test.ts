@@ -2,7 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupWelcomeAgents } from "./welcomePage.logic";
+import { groupWelcomeAgents, welcomeGuidesInstance } from "./welcomePage.logic";
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {
@@ -27,6 +27,27 @@ const names = (entries: ReadonlyArray<ServerProvider>) => entries.map(nameOf);
 const allowAll = () => true;
 
 describe("groupWelcomeAgents", () => {
+  it("guides Codex Stack without listing or counting stock Codex", () => {
+    const stock = provider("Codex");
+    const stack = provider("codex-stack", {
+      displayName: "Codex Stack",
+      driver: stock.driver,
+    });
+    const providers = [stock, stack];
+    const groups = groupWelcomeAgents(providers, undefined, nameOf, allowAll);
+    expect(names(groups.firstClass)).toEqual(["Codex Stack"]);
+    expect(groups.found).toEqual([]);
+    expect(groups.available).toEqual([]);
+    expect(groups.readyCount).toBe(1);
+    expect(welcomeGuidesInstance(providers, stack.instanceId)).toBe(true);
+    expect(welcomeGuidesInstance(providers, stock.instanceId)).toBe(false);
+    const settings = {
+      providerInstances: { [stack.instanceId]: { driver: stack.driver } },
+      projectSettingsOverrides: {},
+    };
+    expect(groupWelcomeAgents([stock], settings, nameOf, allowAll).firstClass).toEqual([]);
+  });
+
   it("lists agents on the computer by state, then name, and everything else by name", () => {
     const groups = groupWelcomeAgents(
       [

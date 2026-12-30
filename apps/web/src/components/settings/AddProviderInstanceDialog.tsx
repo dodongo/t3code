@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/new-provider";
 import {
   deriveProviderInstanceRows,
+  hasCodexStack,
   managedInstanceLocks,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
@@ -202,19 +203,20 @@ export function AddProviderInstanceDialog({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
-  const options = PROVIDER_OPTIONS.filter((option) =>
-    isManagedDriverAllowed(managedPolicy, option.driverKind),
+  const options = PROVIDER_OPTIONS.filter(
+    ({ driverKind }) =>
+      isManagedDriverAllowed(managedPolicy, driverKind) &&
+      (driverKind !== CODEX_DRIVER_KIND || !hasCodexStack(settings)),
   );
   const addedDrivers = new Set<string>(
     deriveProviderInstanceRows(settings).map((row) => row.driver),
   );
 
   const [step, setStep] = useState(0);
-  const [selectedDriver, setSelectedDriver] = useState(
-    () =>
-      (options.find((option) => !addedDrivers.has(option.driverKind)) ?? options[0])?.driverKind ??
-      CODEX_DRIVER_KIND,
-  );
+  const initialDriver = (
+    options.find((option) => !addedDrivers.has(option.driverKind)) ?? options[0]
+  )?.driverKind;
+  const [selectedDriver, setSelectedDriver] = useState(initialDriver ?? CODEX_DRIVER_KIND);
   const [driver, setDriver] = useState(selectedDriver);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
@@ -227,6 +229,13 @@ export function AddProviderInstanceDialog({
     readonly instanceId: ProviderInstanceId;
     readonly name: string;
   } | null>(null);
+
+  if (initialDriver && !options.some((option) => option.driverKind === selectedDriver)) {
+    setSelectedDriver(initialDriver);
+    setDriver(initialDriver);
+    setStep(0);
+    setAddingChatGptAccount(false);
+  }
 
   const popupRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -299,7 +308,7 @@ export function AddProviderInstanceDialog({
 
   const handleSave = async () => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    if (isSaving || created) return;
+    if (isSaving || created || !options.some((option) => option.driverKind === driver)) return;
     if (usesChatGpt) {
       setAddingChatGptAccount(true);
       return;
@@ -368,7 +377,7 @@ export function AddProviderInstanceDialog({
     form.requestSubmit();
   };
 
-  if (addingChatGptAccount) {
+  if (addingChatGptAccount && initialDriver) {
     return (
       <AddManagedCodexAccountDialog
         environmentId={environmentId}
@@ -397,7 +406,9 @@ export function AddProviderInstanceDialog({
             : (popupRef.current?.querySelector<HTMLElement>('[role="radio"][data-checked]') ?? true)
         }
       >
-        {created ? (
+        {!created && !initialDriver ? (
+          <WizardHeader title={gt`No providers available`} />
+        ) : created ? (
           <>
             <WizardHeader title={gt`Sign in to ${{ provider: created.name }}`} />
             <ProviderWizardAuthenticationStep
@@ -425,7 +436,7 @@ export function AddProviderInstanceDialog({
                 currentStep={step}
                 summaries={[definition.label, null]}
                 showSummaries
-                isStepDisabled={(index) => isSaving || (index === 1 && options.length === 0)}
+                isStepDisabled={() => isSaving}
                 onStepChange={(next) => {
                   if (next === step) return;
                   if (next === 0) goBack();
@@ -435,7 +446,7 @@ export function AddProviderInstanceDialog({
             </WizardHeader>
 
             <WizardPanel>
-              {step === 0 && options.length > 0 ? (
+              {step === 0 ? (
                 <ProviderOptionGrid
                   options={options}
                   added={addedDrivers}
@@ -636,11 +647,11 @@ export function AddProviderInstanceDialog({
                     <T>Add provider</T>
                   )}
                 </Button>
-              ) : options.length > 0 ? (
+              ) : (
                 <Button key="next" size="sm" onClick={openDetails}>
                   <T>Next</T>
                 </Button>
-              ) : null}
+              )}
             </WizardFooter>
           </>
         )}

@@ -1,3 +1,4 @@
+import { hasCodexStack } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   managedCapabilityDenial,
   type ManagedPolicySummary,
@@ -49,6 +50,21 @@ export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
 export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
   (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
 
+function welcomeProviders(
+  providers: ReadonlyArray<ServerProvider>,
+  settings?: ComputerSettings | null,
+) {
+  const stack = providers.find(
+    (provider) => provider.instanceId === "codex-stack" && provider.driver === "codex",
+  );
+  if (!stack && !(settings && hasCodexStack(settings))) return providers;
+  const others = providers.filter(
+    (provider) =>
+      provider !== stack && !(provider.instanceId === "codex" && provider.driver === "codex"),
+  );
+  return stack ? [stack, ...others] : others;
+}
+
 const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
   FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
     const pick =
@@ -75,7 +91,7 @@ export const welcomeGuidesInstance = (
   allowed: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
 ) =>
-  [...firstClassAgents(allowed), ...allowed.filter(welcomeGuidesSignIn)].some(
+  [...firstClassAgents(welcomeProviders(allowed)), ...allowed.filter(welcomeGuidesSignIn)].some(
     (provider) => provider.instanceId === instanceId,
   );
 
@@ -93,7 +109,7 @@ export function groupWelcomeAgents(
 ) {
   const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
   const available: ServerProvider[] = [];
-  const allowed = (providers ?? []).filter(isAllowed);
+  const allowed = welcomeProviders(providers ?? [], settings).filter(isAllowed);
   const firstClass = firstClassAgents(allowed);
   let checking = providers == null;
   let readyCount = 0;
