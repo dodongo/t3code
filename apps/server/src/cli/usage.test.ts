@@ -176,7 +176,7 @@ const runCli = (args: ReadonlyArray<string>) =>
 
 // A local RPC fixture, not provider data. All CLI parsing, transport and auth storage are real.
 const setupServer = Effect.fn(function* (
-  streamConfig: boolean | "empty" | "failure" | "delayed" = false,
+  streamConfig: boolean | "empty" | "failure" | "delayed" | "stack" | "stack-failure" = false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -260,7 +260,54 @@ const setupServer = Effect.fn(function* (
         );
         return;
       }
-      if (streamConfig === "delayed") {
+      if (streamConfig === "stack" || streamConfig === "stack-failure") {
+        const payload = request.payload as { instanceId?: string; refreshModels?: boolean };
+        const providers = (
+          [
+            ["codex-stack", "codex", "authenticated"],
+            ["antigravity", "antigravity", "unauthenticated"],
+            ["pi", "pi", "unknown"],
+            ["claude-other", "claudeAgent", "authenticated"],
+          ] as const
+        ).map(([id, driver, status]) => ({
+          ...config.providers[0]!,
+          instanceId: ProviderInstanceId.make(id),
+          driver: ProviderDriverKind.make(driver),
+          auth: { status, email: "test@example.test" },
+          message: "https://private.example.test",
+        }));
+        const fail =
+          (payload.refreshModels && payload.instanceId === undefined) ||
+          payload.instanceId === "antigravity" ||
+          (streamConfig === "stack-failure" && payload.instanceId === "codex-stack");
+        socket.send(
+          encodeJson({
+            _tag: "Exit",
+            requestId: request.id,
+            exit: fail
+              ? {
+                  _tag: "Failure",
+                  cause: [
+                    {
+                      _tag: "Fail",
+                      error: {
+                        _tag: "ProviderSetupError",
+                        instanceId: payload.instanceId ?? "antigravity",
+                        operation: "refresh-models",
+                        detail: "private error: https://private.example.test",
+                      },
+                    },
+                  ],
+                }
+              : { _tag: "Success", value: { providers } },
+          }),
+        );
+        return;
+      }
+      if (
+        streamConfig === "delayed" &&
+        (request.payload as { refreshModels?: boolean }).refreshModels
+      ) {
         reply.resolve(() =>
           socket.send(
             encodeJson({
@@ -270,7 +317,7 @@ const setupServer = Effect.fn(function* (
             }),
           ),
         );
-      } else if (streamConfig) {
+      } else if (streamConfig === true) {
         socket.send(
           encodeJson({
             _tag: "Chunk",
@@ -394,7 +441,10 @@ describe("t3 settings refresh-providers", () => {
       );
       assert.deepEqual(
         requests.filter((r) => r._tag === "Request").map(({ tag, payload }) => ({ tag, payload })),
-        [{ tag: "server.refreshProviders", payload: { refreshModels: true, omitProviders: true } }],
+        [
+          { tag: "server.refreshProviders", payload: {} },
+          { tag: "server.refreshProviders", payload: { refreshModels: true, omitProviders: true } },
+        ],
       );
       assert.include((yield* TestConsole.logLines).join("\n"), "Refreshed");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
@@ -426,6 +476,42 @@ describe("t3 settings refresh-providers", () => {
       assert.deepEqual(yield* fs.readDirectory(baseDir), []);
       assert.include((yield* TestConsole.logLines).join("\n"), "not running");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect.each(["stack", "stack-failure"] as const)(
+    "reports safe stack status with refresh mode %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const { baseDir, requests } = yield* setupServer(mode);
+        const result = yield* Effect.result(refresh(baseDir));
+        assert.equal(result._tag, mode === "stack" ? "Success" : "Failure");
+        if (result._tag === "Failure") {
+          assert.notInclude(String(result.failure.cause), "private error");
+        }
+        assert.deepEqual(
+          requests
+            .filter((request) => request._tag === "Request")
+            .map((request) => request.payload),
+          [
+            {},
+            { instanceId: "codex-stack", refreshModels: true },
+            { instanceId: "pi", refreshModels: true },
+            { instanceId: "claude-other", refreshModels: true },
+          ],
+        );
+        const output = (yield* TestConsole.logLines).join("\n");
+        assert.include(
+          output,
+          mode === "stack" ? "codex-stack: signed in" : "codex-stack: unavailable/unknown",
+        );
+        assert.include(output, "claudeAgent: unavailable/unknown");
+        assert.include(output, "antigravity: signed out");
+        assert.include(output, "pi: unavailable/unknown");
+        assert.include(output, 'On the host, open T3 and choose "Sign in to Agent Stack".');
+        assert.notInclude(output, "claude-other");
+        assert.notInclude(output, "test@example.test");
+        assert.notInclude(output, "https://");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("reports a rejected refresh", () =>
