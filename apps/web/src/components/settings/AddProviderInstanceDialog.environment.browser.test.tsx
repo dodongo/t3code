@@ -108,21 +108,22 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("does not offer standalone Codex on a Codex Stack computer", async () => {
+  it("drops standalone Codex when the computer loads Codex Stack", async () => {
     setup();
+    await using screen = await render(dialog());
+    await choose("Codex");
+    await click("Next");
+    expect(button("Add provider")).toBeDefined();
     settingsHooks.read.mockReturnValue({
       providerInstances: {
         codex: { driver: "codex", enabled: false },
         "codex-stack": { driver: "codex", enabled: true, displayName: "Codex Stack" },
       },
     });
-    await using _screen = await render(dialog());
+    await screen.rerender(dialog());
     const tiles = [...document.querySelectorAll('[role="radio"]')];
-    expect(tiles.map((tile) => tile.textContent?.replace(/Added$/, "")).sort()).toEqual([
-      "Antigravity",
-      "Claude",
-      "Pi",
-    ]);
+    expect(tiles.some((tile) => tile.textContent?.startsWith("Codex"))).toBe(false);
+    await choose("Claude");
     await click("Next");
     expect(document.body.textContent).not.toContain("Codex CLI");
   });

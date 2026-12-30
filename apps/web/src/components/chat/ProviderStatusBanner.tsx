@@ -196,14 +196,12 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const setup = canManageProviders ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
-    const policy = appAtomRegistry.get(
-      serverEnvironment.configValueAtom(environmentId),
-    )?.managedPolicy;
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
     const allowed = (
       appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? []
-    ).filter((provider) => isManagedDriverAllowed(policy, provider.driver));
+    ).filter((provider) => isManagedDriverAllowed(config?.managedPolicy, provider.driver));
     const instanceId = status.instanceId;
-    if (welcomeGuidesInstance(allowed, instanceId)) {
+    if (welcomeGuidesInstance(allowed, instanceId, config?.settings)) {
       void navigate({
         to: "/welcome",
         search: { setup: instanceId },

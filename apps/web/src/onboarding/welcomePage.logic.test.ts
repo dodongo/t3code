@@ -39,13 +39,26 @@ describe("groupWelcomeAgents", () => {
     expect(groups.found).toEqual([]);
     expect(groups.available).toEqual([]);
     expect(groups.readyCount).toBe(1);
-    expect(welcomeGuidesInstance(providers, stack.instanceId)).toBe(true);
-    expect(welcomeGuidesInstance(providers, stock.instanceId)).toBe(false);
+    expect(welcomeGuidesInstance(providers, stack.instanceId, undefined)).toBe(true);
+    expect(welcomeGuidesInstance(providers, stock.instanceId, undefined)).toBe(false);
     const settings = {
       providerInstances: { [stack.instanceId]: { driver: stack.driver } },
       projectSettingsOverrides: {},
     };
     expect(groupWelcomeAgents([stock], settings, nameOf, allowAll).firstClass).toEqual([]);
+    expect(welcomeGuidesInstance([stock], stock.instanceId, settings)).toBe(false);
+  });
+
+  it("offers to turn on Codex Stack instead of guiding a ready standalone Codex", () => {
+    const stock = provider("Codex");
+    const stack = provider("codex-stack", {
+      driver: stock.driver,
+      enabled: false,
+      status: "disabled",
+    });
+    const groups = groupWelcomeAgents([stock, stack], undefined, nameOf, allowAll);
+    expect(groups.firstClass).toEqual([stack]);
+    expect(groups.readyCount).toBe(0);
   });
 
   it("lists agents on the computer by state, then name, and everything else by name", () => {

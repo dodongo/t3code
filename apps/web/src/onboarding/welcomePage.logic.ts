@@ -52,7 +52,7 @@ export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAge
 
 function welcomeProviders(
   providers: ReadonlyArray<ServerProvider>,
-  settings?: ComputerSettings | null,
+  settings: ComputerSettings | null | undefined,
 ) {
   const stack = providers.find(
     (provider) => provider.instanceId === "codex-stack" && provider.driver === "codex",
@@ -90,10 +90,12 @@ export const welcomeGuidesSignIn = (provider: ServerProvider) =>
 export const welcomeGuidesInstance = (
   allowed: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
+  settings: ComputerSettings | null | undefined,
 ) =>
-  [...firstClassAgents(welcomeProviders(allowed)), ...allowed.filter(welcomeGuidesSignIn)].some(
-    (provider) => provider.instanceId === instanceId,
-  );
+  [
+    ...firstClassAgents(welcomeProviders(allowed, settings)),
+    ...allowed.filter(welcomeGuidesSignIn),
+  ].some((provider) => provider.instanceId === instanceId);
 
 /**
  * Splits allowed providers into first-class agents (each driver's default instance, else its
