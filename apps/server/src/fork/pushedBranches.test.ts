@@ -75,6 +75,7 @@ const makeLayer = (options: {
   const databaseLayer = Layer.fresh(freshDatabase);
   const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3-pushed-branches-" });
   const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const settings = ServerSettings.layerTest();
   const projects = RuntimeLayer.layerProjectService.pipe(
     Layer.provideMerge(ProjectEnrichmentService.layer),
     Layer.provideMerge(
@@ -96,14 +97,14 @@ const makeLayer = (options: {
       }),
     ),
     Layer.provideMerge(databaseLayer),
-    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provideMerge(settings),
     Layer.provide(config),
     Layer.provide(platform),
   );
   const registry = Layer.effect(Registry.PullRequestProviderRegistry, Registry.make).pipe(
     Layer.provide(Layer.succeed(Drivers.SourceControlDrivers, Drivers.fromInstances([]))),
     Layer.provide(bitbucketServerLayer),
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(settings),
   );
   const runner = Layer.succeed(ProcessRunner, {
     run: ({ args }) => {

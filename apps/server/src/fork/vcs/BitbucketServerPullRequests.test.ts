@@ -9,6 +9,7 @@ import {
   type ProcessRunOutput,
 } from "@t3tools/shared/processRunner";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -50,8 +51,9 @@ const output = (value: unknown, code = 0): ProcessRunOutput => ({
   stdoutInvalidUtf8: false,
   stderrInvalidUtf8: false,
 });
+const nativeDriver = fakeSourceControlDriverInstance("bitbucket-data-center");
 const registryLayer = Layer.effect(Registry.PullRequestProviderRegistry, Registry.make).pipe(
-  Layer.provide(Layer.succeed(Drivers.SourceControlDrivers, Drivers.fromInstances([]))),
+  Layer.provide(Layer.succeed(Drivers.SourceControlDrivers, Drivers.fromInstances([nativeDriver]))),
   Layer.provide(layer),
   Layer.provideMerge(ServerSettings.layerTest()),
 );
@@ -420,9 +422,10 @@ it.effect(
       const kind = parsed.definition.kind;
       assert.strictEqual(kind, "bitbucket-data-center");
       const registry = yield* Registry.PullRequestProviderRegistry;
-      assert.isNull(yield* registry.get(kind, `other.${host}`));
+      assert.strictEqual(yield* registry.get(kind, `other.${host}`), nativeDriver.pullRequests);
       const api = yield* registry.get(kind, parsed.link.host);
       assert.strictEqual(api?.kind, kind);
+      assert.notStrictEqual(api, nativeDriver.pullRequests);
       const { service } = yield* makePullRequestServiceHarness({
         providers: registry.loaded(),
         projects: [
@@ -440,8 +443,11 @@ it.effect(
       yield* settings.updateSettings({
         sourceControlHosts: { [kind]: { serverUrl: `https://${host}` } },
       });
-      assert.isNull(yield* registry.get(kind, host));
-      assert.isUndefined(Registry.findProvider(registry.loaded(), kind, host));
+      assert.strictEqual(yield* registry.get(kind, host), nativeDriver.pullRequests);
+      assert.strictEqual(
+        Registry.findProvider(registry.loaded(), kind, host),
+        nativeDriver.pullRequests,
+      );
     }).pipe(
       provide(async (path) => {
         if (path === "application-properties") return { status: 200, user: "me", body: {} };
