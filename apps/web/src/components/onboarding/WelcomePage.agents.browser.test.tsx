@@ -337,6 +337,27 @@ const codexDeviceCode: Partial<ProviderAuthState> = {
   },
 };
 
+it("hides the extra agent list when no supported provider is left to set up", async () => {
+  setup(
+    [
+      agent("codex", "Codex"),
+      agent("claudeAgent", "Claude Code"),
+      agent("antigravity", "Antigravity"),
+      agent("pi", "Pi"),
+      agent("pi", "Legacy", {
+        instanceId: ProviderInstanceId.make("legacy"),
+        driver: ProviderDriverKind.make("cursor"),
+        enabled: false,
+      }),
+    ],
+    STACK_INSTANCES,
+  );
+  await using _screen = await mountWelcome();
+  expect(pageText()).toContain("Pi");
+  expect(pageText()).not.toContain("Add more agents");
+  expect(pageText()).not.toContain("Legacy");
+});
+
 it("starts with three closed rows, then installs every agent at once and opens the first", async () => {
   setup([
     agent("antigravity", "Antigravity", notInstalled),

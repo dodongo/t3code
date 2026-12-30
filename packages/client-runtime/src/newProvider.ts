@@ -99,7 +99,7 @@ const CHATGPT_OPTION: NewProviderOption = {
   note: msg("Codex with your ChatGPT subscription"),
 };
 
-/** The providers Add provider offers by name; ACP Registry agents are found by searching. */
+/** Agent Stack harnesses offered by Add provider. */
 export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
   providerClients.definitions.filter(({ driverKind }) => isAgentStackDriver(driverKind));
 
@@ -799,17 +799,6 @@ export const updateNewProviderArguments = (
 
 const ACP_AGENT_ID = /^[a-z0-9][a-z0-9._-]*$/;
 
-/** What an agent entered by hand still lacks: its registry ID, or the command it runs. */
-export function acpManualProblems({
-  config,
-}: Pick<ProviderInstanceConfig, "config">): ReadonlyArray<ProviderTextId> {
-  if (readProviderConfigText(config, "source") === "local") {
-    return readProviderConfigText(config, "commandPath") === null ? ["config.commandPath"] : [];
-  }
-  const agentId = readProviderConfigText(config, "agentId");
-  return agentId !== null && ACP_AGENT_ID.test(agentId) ? [] : ["config.agentId"];
-}
-
 /** Keeps a secret as typed, valid or not, so leaving its page loses nothing. */
 export const updateNewProviderSecret = (
   form: NewProviderForm,
@@ -1066,6 +1055,17 @@ export function newProviderView(
       ? newProviderNameProblem(draft, ProviderInstanceId.make(instanceId), resolve)
       : null;
   const edited = description === undefined ? null : applyProviderDraft(texts, description);
+  const manualProblems: ProviderTextId[] = [];
+  if (option.key === ACP_MANUAL_KEY && edited !== null) {
+    if (readProviderConfigText(edited.config, "source") === "local") {
+      if (readProviderConfigText(edited.config, "commandPath") === null) {
+        manualProblems.push("config.commandPath");
+      }
+    } else {
+      const agentId = readProviderConfigText(edited.config, "agentId");
+      if (agentId === null || !ACP_AGENT_ID.test(agentId)) manualProblems.push("config.agentId");
+    }
+  }
   const problems: ReadonlyArray<NewProviderProblem> =
     sentBefore !== null || description === undefined
       ? []
@@ -1074,7 +1074,7 @@ export function newProviderView(
           ...(idProblem === null ? [] : (["id"] as const)),
           ...providerDraftProblems(texts, description),
           ...secretProblems,
-          ...(option.key === ACP_MANUAL_KEY && edited !== null ? acpManualProblems(edited) : []),
+          ...manualProblems,
           ...(variableProblems.size > 0 ? (["variables"] as const) : []),
         ];
   const sent: SentProvider | null =

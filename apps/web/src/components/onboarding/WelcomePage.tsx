@@ -113,7 +113,6 @@ import {
   withProviderEnabled,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
-import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
@@ -125,7 +124,6 @@ import {
   SetupAgentRow,
   useWelcomeSetup,
 } from "./WelcomeAgentSetup";
-import { ACPRegistryIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -577,8 +575,6 @@ function useWelcomeAgents(environmentId: EnvironmentId) {
 
 const isImportSource = Schema.is(AgentSessionSource);
 
-const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-
 /** The headline, with Set up all, and the agents: one guided agent open at a time. */
 function AgentsSection({
   environmentId,
@@ -609,7 +605,6 @@ function AgentsSection({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const [terminalSession, setTerminalSession] = useState<AgentTerminalSession | null>(null);
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
-  const [addingProvider, setAddingProvider] = useState(false);
   const [stackQueue, setStackQueue] = useState<ReadonlyArray<ProviderInstanceId>>([]);
   const [stackStopping, setStackStopping] = useState(false);
   const [stackError, setStackError] = useState<string | null>(null);
@@ -626,9 +621,6 @@ function AgentsSection({
     setMoreOpen(true);
   }
   const showMore = moreOpen ?? false;
-  const acpAllowed =
-    isAgentStackDriver(ACP_REGISTRY_DRIVER_KIND) &&
-    isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const settings = serverConfig?.settings;
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, settings);
   const setupModeLocked = (provider: ServerProvider) =>
@@ -842,9 +834,7 @@ function AgentsSection({
       ? gt`This connection cannot control terminals.`
       : null,
     !canManageProviders &&
-    (acpAllowed ||
-      toSetUp.length > 0 ||
-      everyAgent.some((provider) => stateOf(provider) === "disabled"))
+    (toSetUp.length > 0 || everyAgent.some((provider) => stateOf(provider) === "disabled"))
       ? gt`This connection cannot manage agents.`
       : null,
   ].filter((note) => note !== null);
@@ -884,7 +874,7 @@ function AgentsSection({
               {stackCurrentId === undefined ? (
                 <Button
                   size="sm"
-                  disabled={stackPending.length === 0 || setup.queue.length > 0 || addingProvider}
+                  disabled={stackPending.length === 0 || setup.queue.length > 0}
                   onClick={() => {
                     setStackError(null);
                     setStackQueue(stackPending.map(({ instanceId }) => instanceId));
@@ -1001,54 +991,38 @@ function AgentsSection({
               {note}
             </p>
           ))}
-          <Collapsible open={showMore} onOpenChange={setMoreOpen}>
-            <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-              <RowIcon>
-                <PlusIcon className="size-4" />
-              </RowIcon>
-              <span
-                className={cn(
-                  "text-sm group-hover:text-foreground",
-                  listsAgents ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
-                {listsAgents ? gt`Add more agents` : gt`Set up an agent`}
-              </span>
-              {showMore ? null : <AgentLogoStack providers={available} acp={acpAllowed} />}
-              <ChevronDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
-            </CollapsibleTrigger>
-            <CollapsiblePanel>
-              <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
-                {available.map((provider) => (
-                  <AgentRow
-                    key={provider.instanceId}
-                    provider={provider}
-                    state={stateOf(provider)}
-                    compact
-                    action={actionFor(provider)}
-                  />
-                ))}
-              </div>
-              {acpAllowed ? (
-                <div className="flex min-h-9 items-center gap-3">
-                  <RowIcon>
-                    <ACPRegistryIcon className="size-4" />
-                  </RowIcon>
-                  <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-                    <T>More agents in the ACP Registry</T>
-                  </span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!canManageProviders}
-                    onClick={() => setAddingProvider(true)}
-                  >
-                    <T>Browse</T>
-                  </Button>
+          {available.length > 0 ? (
+            <Collapsible open={showMore} onOpenChange={setMoreOpen}>
+              <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                <RowIcon>
+                  <PlusIcon className="size-4" />
+                </RowIcon>
+                <span
+                  className={cn(
+                    "text-sm group-hover:text-foreground",
+                    listsAgents ? "text-muted-foreground" : "text-foreground",
+                  )}
+                >
+                  {listsAgents ? gt`Add more agents` : gt`Set up an agent`}
+                </span>
+                {showMore ? null : <AgentLogoStack providers={available} />}
+                <ChevronDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
+                  {available.map((provider) => (
+                    <AgentRow
+                      key={provider.instanceId}
+                      provider={provider}
+                      state={stateOf(provider)}
+                      compact
+                      action={actionFor(provider)}
+                    />
+                  ))}
                 </div>
-              ) : null}
-            </CollapsiblePanel>
-          </Collapsible>
+              </CollapsiblePanel>
+            </Collapsible>
+          ) : null}
           {isPrimary ? <CliPathSetup /> : null}
           {terminalSession !== null ? (
             <AgentInstallTerminal
@@ -1063,21 +1037,6 @@ function AgentsSection({
               onClose={() => closeTerminalFor(terminalSession.providerInstanceId)}
             />
           ) : null}
-          {addingProvider ? (
-            <AddProviderInstanceDialog
-              open
-              environmentId={environmentId}
-              environmentLabel={label}
-              showMoreProviders
-              onOpenChange={setAddingProvider}
-              offerChatGptAccount={false}
-              onCreated={(_instanceId, driver) => {
-                void refreshProviders({ environmentId, input: {} });
-                // A new Claude Code, Codex, or Pi instance can bring more history to import.
-                if (isImportSource(driver)) onImportSourceEnabled();
-              }}
-            />
-          ) : null}
         </WelcomeSection>
       </div>
     </>
@@ -1085,14 +1044,7 @@ function AgentsSection({
 }
 
 // A quiet preview of what the fold holds; the names are inside it.
-function AgentLogoStack({
-  providers,
-  acp,
-}: {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly acp: boolean;
-}) {
-  if (providers.length === 0 && !acp) return null;
+function AgentLogoStack({ providers }: { readonly providers: ReadonlyArray<ServerProvider> }) {
   return (
     <span className="flex items-center gap-2 opacity-60 grayscale" aria-hidden>
       {providers.slice(0, 6).map((provider) => (
@@ -1103,7 +1055,6 @@ function AgentLogoStack({
           iconClassName="size-3.5"
         />
       ))}
-      {acp ? <ACPRegistryIcon className="size-3.5" /> : null}
     </span>
   );
 }

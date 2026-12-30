@@ -181,6 +181,9 @@ describe("AddProviderInstanceDialog environment routing", () => {
       "Pi",
     ]);
     expect(document.body.textContent).not.toContain("ACP Registry");
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('[role="radio"][data-checked]')),
+    );
     await choose("Codex");
     await click("Next");
     await click("Add provider");

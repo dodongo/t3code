@@ -24,10 +24,6 @@ const FIRST_CLASS_AGENT_IDS: ReadonlySet<string> = new Set(
   providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
 );
 
-/** Whether T3 Code runs this registry agent as a provider of its own, so the search leaves it out. */
-export const isFirstClassAcpAgent = ({ id }: Pick<AcpRegistrySearchAgent, "id">): boolean =>
-  FIRST_CLASS_AGENT_IDS.has(id);
-
 export const isConfiguredAcpRegistryAgent = (
   instances: Readonly<Record<string, Pick<ProviderInstanceConfig, "config"> & { driver: string }>>,
   agentId: string,
@@ -49,11 +45,6 @@ export function acpRegistryAgentConfig(
     ...(registryIconUrl ? { registryIconUrl } : {}),
   };
 }
-
-export const acpRegistrySearchInput = (query: string): AcpRegistrySearchInput => {
-  const text = query.trim().slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH);
-  return text === "" ? { query: "", limit: ACP_REGISTRY_MAX_AGENTS } : { query: text };
-};
 
 /** The agent an instance runs from the registry, which its environment downloads first. */
 export function acpAgentToPrepare({ driver, config }: ProviderInstanceConfig): string | null {
@@ -80,9 +71,12 @@ export function createAcpAgentSearchAtom(
 ) {
   return Atom.family((key: string) => {
     const [ids, query] = JSON.parse(key) as [EnvironmentId[], string];
+    const text = query.trim().slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH);
+    const input: AcpRegistrySearchInput =
+      text === "" ? { query: "", limit: ACP_REGISTRY_MAX_AGENTS } : { query: text };
     return Atom.make((get) =>
       ids.map((environmentId): AcpAgentSearch => {
-        const result = get(search({ environmentId, input: acpRegistrySearchInput(query) }));
+        const result = get(search({ environmentId, input }));
         return {
           environmentId,
           agents: AsyncResult.getOrElse(result, () => null)?.agents ?? null,
@@ -125,7 +119,7 @@ export function acpAgentChoices(
   const found = new Map<string, AcpRegistrySearchAgent>();
   for (const { agents } of answered) {
     for (const agent of agents ?? []) {
-      if (!isFirstClassAcpAgent(agent) && !found.has(agent.id)) found.set(agent.id, agent);
+      if (!FIRST_CLASS_AGENT_IDS.has(agent.id) && !found.has(agent.id)) found.set(agent.id, agent);
     }
   }
   const all = [...found.values()];
