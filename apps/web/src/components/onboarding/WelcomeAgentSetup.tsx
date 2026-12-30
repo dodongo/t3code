@@ -483,7 +483,29 @@ export function useWelcomeSetup({
     return stopRunningSignIn(instanceId);
   };
 
+  const cancelGuidedSignIn = async (instanceId: ProviderInstanceId) => {
+    attemptsRef.current.set(instanceId, attemptOf(instanceId) + 1);
+    const held = heldFlowsRef.current.get(instanceId);
+    const startedId = await held;
+    const state = readAuth(instanceId);
+    const flowId = isAuthRunning(state)
+      ? state?.flowId
+      : state?.flowId === startedId
+        ? null
+        : startedId;
+    if (flowId) {
+      const result = await cancelAuth({ environmentId, input: { instanceId, flowId } });
+      if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+        return commandFailureMessage(result, m) ?? gt`Could not cancel sign-in. Try again.`;
+      }
+    }
+    heldFlowsRef.current.delete(instanceId);
+    signInBegunRef.current.delete(instanceId);
+    return null;
+  };
+
   return {
+    cancelGuidedSignIn,
     queue,
     preparing,
     startingSignIn,
@@ -533,6 +555,8 @@ export function SetupAgentRow({
   setup,
   onOpenTerminal,
   settingsLink,
+  onCancel,
+  cancelDisabled = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -551,6 +575,8 @@ export function SetupAgentRow({
   readonly setup: WelcomeSetup;
   readonly onOpenTerminal: () => void;
   readonly settingsLink: (label: string) => ReactNode;
+  readonly onCancel?: (() => void) | undefined;
+  readonly cancelDisabled?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -572,10 +598,10 @@ export function SetupAgentRow({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
   useEffect(() => {
-    if (open && phase === "signIn" && authQuery.isSuccess && !isAuthRunning(auth)) {
+    if (open && canSetUp && phase === "signIn" && authQuery.isSuccess && !isAuthRunning(auth)) {
       setup.beginSignIn(provider);
     }
-  }, [open, phase, authQuery.isSuccess, auth, setup, provider]);
+  }, [open, canSetUp, phase, authQuery.isSuccess, auth, setup, provider]);
 
   if (!open) {
     const installing = isInstallRunning(install);
@@ -635,6 +661,8 @@ export function SetupAgentRow({
       // Only a sign-in state that never loaded blocks the step; a later failure keeps its last state.
       authError={auth === null ? authQuery.error : null}
       onRetryAuth={authQuery.refresh}
+      onCancel={onCancel ?? (() => setup.cancel(instanceId))}
+      cancelDisabled={cancelDisabled}
       canSetUp={canSetUp}
       terminalAvailable={terminalAvailable}
       platform={platform}
@@ -660,6 +688,8 @@ function OpenAgentSetup({
   auth,
   authError,
   onRetryAuth,
+  onCancel,
+  cancelDisabled,
   canSetUp,
   terminalAvailable,
   platform,
@@ -674,6 +704,8 @@ function OpenAgentSetup({
   readonly auth: ProviderAuthState | null;
   readonly authError: string | null;
   readonly onRetryAuth: () => void;
+  readonly onCancel: () => void;
+  readonly cancelDisabled: boolean;
   readonly canSetUp: boolean;
   readonly terminalAvailable: boolean;
   readonly platform: Platform;
@@ -720,7 +752,8 @@ function OpenAgentSetup({
             size="xs"
             variant="outline"
             aria-label={gt`Cancel setup: ${{ agent: name }}`}
-            onClick={() => setup.cancel(instanceId)}
+            disabled={cancelDisabled}
+            onClick={onCancel}
           >
             <T>Cancel</T>
           </Button>

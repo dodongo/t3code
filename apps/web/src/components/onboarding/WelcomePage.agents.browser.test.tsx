@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
   openExternal: vi.fn(),
+  readPreparedConnection: vi.fn(),
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
@@ -55,9 +56,16 @@ vi.mock(import("../../cloud/publicConfig"), async (original) => ({
   ...(await original()),
   hasCloudPublicConfig: () => false,
 }));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readPreparedConnection: state.readPreparedConnection as never,
+}));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironmentIdentities: (() => [{ environmentId: "primary", label: "primary" }]) as never,
+  useEnvironmentIdentities: (() => [
+    { environmentId: "primary", label: "primary" },
+    { environmentId: "ubuntu", label: "Ubuntu VM" },
+  ]) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
 }));
 vi.mock(import("../../localApi"), async (original) => ({
@@ -127,11 +135,12 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { WelcomePage } from "./WelcomePage";
 
 const primaryId = EnvironmentId.make("primary");
+const ubuntuId = EnvironmentId.make("ubuntu");
 const CAN_SET_UP = { canInstall: true, canAuthenticate: true } as const;
 const NO_CHATGPT_CONNECTION = /Sign in with ChatGPT|Continue with ChatGPT|ChatGPT account|sharing/i;
 
 function agent(
-  id: "claudeAgent" | "codex" | "antigravity",
+  id: "claudeAgent" | "codex" | "antigravity" | "pi",
   displayName: string,
   overrides: Partial<ServerProvider> = {},
 ): ServerProvider {
@@ -233,13 +242,14 @@ const ANTIGRAVITY_ON = {
 function setup(
   providers: ReadonlyArray<ServerProvider>,
   providerInstances: object = ANTIGRAVITY_ON,
+  canManageProviders = true,
 ) {
   const session: AuthSessionState = {
     authenticated: true,
-    scopes: [
+    permissions: [
       AuthOrchestrationReadScope,
       AuthOrchestrationOperateScope,
-      AuthProvidersManageScope,
+      ...(canManageProviders ? [AuthProvidersManageScope] : []),
       AuthTerminalOperateScope,
     ],
     auth: {
@@ -282,6 +292,7 @@ function setup(
     });
   state.startProviderAuth.mockReset();
   state.openExternal.mockReset().mockResolvedValue(undefined);
+  state.readPreparedConnection.mockReset().mockReturnValue(null);
 }
 
 // Each sign-in starts with the interaction the test gives that agent.
@@ -295,10 +306,10 @@ function signInsStartWith(interactions: Record<string, Partial<ProviderAuthState
   );
 }
 
-async function mountWelcome() {
+async function mountWelcome(environmentId = primaryId) {
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <WelcomePage environmentId={primaryId} onDone={() => {}} />
+      <WelcomePage environmentId={environmentId} onDone={() => {}} />
     </RegistryContext.Provider>,
   );
 }
@@ -818,4 +829,103 @@ it("follows the Codex CLI install after Set up moves a signed-out ChatGPT accoun
     }),
   );
   expect(pageText()).not.toContain("Installing");
+});
+
+const STACK_INSTANCES = {
+  [ProviderInstanceId.make("pi")]: { driver: ProviderDriverKind.make("pi"), enabled: true },
+  ...ANTIGRAVITY_ON,
+  [ProviderInstanceId.make("codex-stack")]: { driver: ProviderDriverKind.make("codex") },
+};
+
+const stackCodex = (overrides: Partial<ServerProvider> = {}) =>
+  agent("codex", "Codex Stack", {
+    instanceId: ProviderInstanceId.make("codex-stack"),
+    ...overrides,
+  });
+
+it("guides sign-in serially on the selected SSH computer and opens the local browser", async () => {
+  const stock = agent("codex", "Codex", signedOut);
+  const claude = agent("claudeAgent", "Claude Code");
+  const antigravity = agent("antigravity", "Antigravity");
+  const pi = agent("pi", "Pi", signedOut);
+  setup([stock, stackCodex(signedOut), claude, antigravity, pi], STACK_INSTANCES);
+  state.readPreparedConnection.mockReturnValue({
+    target: { _tag: "SshConnectionTarget" },
+    httpBaseUrl: "http://127.0.0.1:1234",
+  });
+  signInsStartWith({ "codex-stack": codexDeviceCode });
+  await using _screen = await mountWelcome(ubuntuId);
+
+  expect(pageText()).toContain("Computer: Ubuntu VM");
+  expect(pageText()).toContain("Claude Code: Signed in");
+  expect(pageText()).toContain("Antigravity: Signed in");
+  expect(pageText()).toContain("Pi: Sign-in needed");
+  await click("Sign in to Agent Stack");
+  await vi.waitFor(() => expect(pageText()).toContain("K7QF-2MXD"));
+  expect(state.startProviderAuth.mock.calls).toEqual([
+    [
+      {
+        environmentId: ubuntuId,
+        input: { instanceId: "codex-stack", callbackMode: "client" },
+      },
+    ],
+  ]);
+  await click("Copy code");
+  await click("Open auth.openai.com");
+  expect(state.openExternal).toHaveBeenCalledWith("https://auth.openai.com/codex/device");
+  expect(state.startProviderAuth).toHaveBeenCalledOnce();
+  await act(async () => {
+    setAuth("codex-stack", signIn("codex-stack", { phase: "succeeded" }));
+    setProviders([stock, stackCodex(), claude, antigravity, pi]);
+  });
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledTimes(2));
+  expect(state.startProviderAuth).toHaveBeenLastCalledWith({
+    environmentId: ubuntuId,
+    input: { instanceId: "pi", callbackMode: "client" },
+  });
+  expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+  expect(state.startProviderInstall).not.toHaveBeenCalled();
+  expect(state.openTerminal).not.toHaveBeenCalled();
+});
+
+it("blocks Agent Stack sign-in without provider permission", async () => {
+  setup([stackCodex(signedOut)], STACK_INSTANCES, false);
+  await using _screen = await mountWelcome();
+  expect(button("Sign in to Agent Stack").disabled).toBe(true);
+  expect(pageText()).toContain("Codex Stack: Permission denied");
+  await click("Check status");
+  expect(state.refreshProviders).toHaveBeenLastCalledWith({ environmentId: primaryId, input: {} });
+  expect(state.startProviderAuth).not.toHaveBeenCalled();
+});
+
+it("retries an auth error and stops the guided run while its retry is still starting", async () => {
+  setup([stackCodex(signedOut), agent("pi", "Pi", signedOut)], STACK_INSTANCES);
+  state.readPreparedConnection.mockReturnValue({
+    target: { _tag: "BearerConnectionTarget" },
+    httpBaseUrl: "http://localhost:1234",
+  });
+  const retry = Promise.withResolvers<unknown>();
+  state.startProviderAuth
+    .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Sign-in service offline"))))
+    .mockReturnValueOnce(retry.promise);
+  await using _screen = await mountWelcome();
+  await click("Sign in to Agent Stack");
+  await vi.waitFor(() => expect(pageText()).toContain("Sign-in service offline"));
+  await click("Start again");
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledTimes(2));
+  expect(state.startProviderAuth).toHaveBeenLastCalledWith({
+    environmentId: primaryId,
+    input: { instanceId: "codex-stack", callbackMode: "server" },
+  });
+  await click("Cancel setup: Codex Stack");
+  expect(state.cancelProviderAuth).not.toHaveBeenCalled();
+  await act(async () => retry.resolve(AsyncResult.success(signIn("codex-stack", codexDeviceCode))));
+  await vi.waitFor(() =>
+    expect(state.cancelProviderAuth).toHaveBeenCalledExactlyOnceWith({
+      environmentId: primaryId,
+      input: { instanceId: "codex-stack", flowId: "codex-stack-flow" },
+    }),
+  );
+  expect(button("Sign in to Agent Stack").disabled).toBe(false);
+  expect(state.startProviderAuth).toHaveBeenCalledTimes(2);
 });

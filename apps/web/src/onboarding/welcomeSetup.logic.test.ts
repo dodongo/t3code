@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   agentSetupSteps,
+  agentStackSignInEntries,
   enqueueSetup,
   installOutcome,
   NO_SETUP_MARKS,
@@ -298,5 +299,67 @@ describe("Set up queue", () => {
     expect(openSetupAgent(queue, stillNeeds)).toBe("antigravity");
     needsWork.delete("antigravity");
     expect(openSetupAgent(queue, stillNeeds)).toBe(null);
+  });
+});
+
+describe("agentStackSignInEntries", () => {
+  const settings = settingsWith({});
+  const stackId = ProviderInstanceId.make("codex-stack");
+  const configured = {
+    ...settings,
+    providerInstances: {
+      ...settings.providerInstances,
+      [ProviderInstanceId.make("pi")]: { driver: ProviderDriverKind.make("pi"), enabled: true },
+      [stackId]: { driver: ProviderDriverKind.make("codex") },
+      [ProviderInstanceId.make("antigravity")]: {
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: false,
+      },
+    },
+  };
+
+  it("only offers the stack when the exact Codex Stack instance is configured", () => {
+    expect(agentStackSignInEntries([codex()], settings, () => true)).toBeNull();
+    const entries = agentStackSignInEntries([codex()], configured, () => true);
+    expect(entries?.map(({ instanceId, status }) => [instanceId, status])).toEqual([
+      ["codex-stack", "unavailable"],
+      ["claudeAgent", "unavailable"],
+      ["antigravity", "unavailable"],
+      ["pi", "unavailable"],
+    ]);
+  });
+
+  it("distinguishes ready, enabled, supported, available and permitted providers", () => {
+    const providers = [
+      codex({ instanceId: stackId }),
+      codex({
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        ...signedOut,
+      }),
+      codex({
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: ProviderDriverKind.make("antigravity"),
+        setup: CAN_SET_UP,
+        ...signedOut,
+      }),
+      codex({
+        instanceId: ProviderInstanceId.make("pi"),
+        driver: ProviderDriverKind.make("pi"),
+        setup: CAN_SET_UP,
+        ...signedOut,
+      }),
+    ];
+    const statuses = (allowed: (driver: ProviderDriverKind) => boolean) =>
+      agentStackSignInEntries(providers, configured, allowed)?.map(({ status }) => status);
+    expect(statuses(() => true)).toEqual(["ready", "unsupported", "disabled", "signIn"]);
+    expect(statuses((driver) => driver !== "pi")).toEqual([
+      "ready",
+      "unsupported",
+      "disabled",
+      "denied",
+    ]);
+    providers[3] = { ...providers[3]!, availability: "unavailable" };
+    expect(statuses(() => true)?.[3]).toBe("unavailable");
   });
 });
