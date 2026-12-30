@@ -26,6 +26,7 @@ import {
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
+  pruneCursorSdkBuilds,
   pruneOnnxBindings,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
@@ -518,6 +519,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       },
     );
   });
+
+  it.effect("leaves the stage unchanged when the Cursor SDK is not installed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stage = yield* fs.makeTempDirectoryScoped();
+        const modules = path.join(stage, "node_modules");
+        yield* fs.makeDirectory(modules);
+
+        yield* pruneCursorSdkBuilds(stage);
+
+        assert.deepStrictEqual(yield* fs.readDirectory(modules), []);
+      }),
+    ),
+  );
 
   it.effect("ships Cursor platform assets outside asar for spawning and native loading", () =>
     Effect.scoped(

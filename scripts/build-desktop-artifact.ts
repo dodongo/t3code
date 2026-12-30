@@ -1710,9 +1710,11 @@ export const pruneOnnxBindings = Effect.fn("pruneOnnxBindings")(function* (
 export const pruneCursorSdkBuilds = Effect.fn("pruneCursorSdkBuilds")(function* (stageDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const sdkDirectory = path.join(stageDir, "node_modules/@cursor/sdk");
+  if (!(yield* fs.exists(sdkDirectory))) return;
   const dist = yield* assertStagedPathWithinStageDir(
     stageDir,
-    path.join(stageDir, "node_modules/@cursor/sdk/dist"),
+    path.join(sdkDirectory, "dist"),
     "prune Cursor SDK builds",
   );
   if (!(yield* fs.exists(path.join(dist, "cjs/index.js")))) return;
