@@ -103,6 +103,7 @@ const makeLayer = (options: {
   const registry = Layer.effect(Registry.PullRequestProviderRegistry, Registry.make).pipe(
     Layer.provide(Layer.succeed(Drivers.SourceControlDrivers, Drivers.fromInstances([]))),
     Layer.provide(bitbucketServerLayer),
+    Layer.provide(ServerSettings.layerTest()),
   );
   const runner = Layer.succeed(ProcessRunner, {
     run: ({ args }) => {

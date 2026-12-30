@@ -17,6 +17,8 @@ import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makePullRequestServiceHarness } from "../../../testkit/PullRequestServiceHarness.ts";
 import * as Registry from "../../pullRequest/PullRequestProviderRegistry.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { sourceControlDefinitions } from "../../sourceControl/sourceControlDefinitions.ts";
 import * as Drivers from "../../sourceControl/builtInDrivers.ts";
 import { layer } from "./BitbucketServerPullRequests.ts";
 
@@ -51,6 +53,7 @@ const output = (value: unknown, code = 0): ProcessRunOutput => ({
 const registryLayer = Layer.effect(Registry.PullRequestProviderRegistry, Registry.make).pipe(
   Layer.provide(Layer.succeed(Drivers.SourceControlDrivers, Drivers.fromInstances([]))),
   Layer.provide(layer),
+  Layer.provideMerge(ServerSettings.layerTest()),
 );
 const getApi = Effect.gen(function* () {
   const registry = yield* Registry.PullRequestProviderRegistry;
@@ -407,6 +410,46 @@ it.effect("checks a rejected host credential only once across multiple worktrees
     }),
   );
 });
+
+it.effect(
+  "opens a Data Center PR link with the matching CLI until a connection is configured",
+  () =>
+    Effect.gen(function* () {
+      const url = `https://${host}/${pulls}/17`;
+      const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)!;
+      const kind = parsed.definition.kind;
+      assert.strictEqual(kind, "bitbucket-data-center");
+      const registry = yield* Registry.PullRequestProviderRegistry;
+      assert.isNull(yield* registry.get(kind, `other.${host}`));
+      const api = yield* registry.get(kind, parsed.link.host);
+      assert.strictEqual(api?.kind, kind);
+      const { service } = yield* makePullRequestServiceHarness({
+        providers: registry.loaded(),
+        projects: [
+          { ...project, repositoryIdentity: { ...project.repositoryIdentity, provider: kind } },
+        ],
+      });
+      const detail = yield* decodeDetail(
+        yield* service.detail({ projectId: project.id, ...parsed.link }),
+      );
+      assert.strictEqual(detail.url, url);
+      assert.isFalse(detail.viewerPermissions.comment);
+      const error = yield* Effect.flip(api!.getDiff(ref));
+      assert.strictEqual(error.provider, kind);
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        sourceControlHosts: { [kind]: { serverUrl: `https://${host}` } },
+      });
+      assert.isNull(yield* registry.get(kind, host));
+      assert.isUndefined(Registry.findProvider(registry.loaded(), kind, host));
+    }).pipe(
+      provide(async (path) => {
+        if (path === "application-properties") return { status: 200, user: "me", body: {} };
+        assert.strictEqual(path, `${pulls}/17`);
+        return success(pull);
+      }),
+    ),
+);
 
 it.effect(
   "routes only Server reads to the hook and browses a checkout through the PR service",

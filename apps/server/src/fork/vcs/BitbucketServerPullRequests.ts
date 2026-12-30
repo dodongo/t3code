@@ -17,10 +17,12 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 
 import {
-  definition,
+  definition as bitbucket,
   isServerHost,
   serverRepository,
 } from "@t3tools/source-control-bitbucket/shared/definition";
+import { definition as dataCenter } from "@t3tools/source-control-bitbucket-data-center/shared/definition";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { PullRequestHooks } from "../ForkHooks.ts";
 import { decodeServerActivity } from "./bitbucketServerActivity.ts";
 
@@ -151,31 +153,12 @@ function detail(pr: typeof pull.Type, url: string): ProviderChangeRequestDetail 
 
 const missing = "Bitbucket Server browsing requires a compatible bitbucket-cli.";
 
-const failure = (
-  detail: string,
-  reason: PullRequestProviderError["reason"] = "failed",
-  options?: { host?: string; retryAt?: number | undefined },
-) =>
-  new PullRequestProviderError({
-    provider: definition.kind,
-    operation: "readBitbucketServer",
-    ...options,
-    reason,
-    detail,
-  });
-
-const unsupported = () =>
-  Effect.fail(
-    failure(
-      "Bitbucket Server browsing is read-only. Open the pull request on Bitbucket for this action.",
-    ),
-  );
-
 const make = Effect.gen(function* () {
   const runner = yield* ProcessRunner;
   const cwd = yield* HostProcess.HomeDirectory;
   const slots = yield* Semaphore.make(4);
-  let available: PullRequestProviderApi | undefined;
+  const settings = yield* ServerSettingsService;
+  const available = new Map<PullRequestProviderApi["kind"], PullRequestProviderApi>();
   const probe = yield* Effect.gen(function* () {
     const result = yield* runner.run({
       command: "bitbucket-cli",
@@ -186,8 +169,43 @@ const make = Effect.gen(function* () {
     });
     if (result.code !== 0 || result.stdoutInvalidUtf8 || result.stdoutTruncated) return undefined;
     const { host: configuredHost } = yield* decodeProbe(result.stdout);
-    if (!isServerHost(configuredHost)) return undefined;
-    if (available?.servesHost?.(configuredHost)) return available;
+    return isServerHost(configuredHost) ? configuredHost : undefined;
+  }).pipe(
+    Effect.catch(() => Effect.undefined),
+    Effect.tap((host) =>
+      Effect.sync(() => {
+        for (const [kind, provider] of available) {
+          if (!host || !provider.servesHost?.(host)) available.delete(kind);
+        }
+      }),
+    ),
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value ? "30 seconds" : "5 minutes",
+    ),
+  );
+  const makeProvider = (
+    definition: typeof bitbucket | typeof dataCenter,
+    configuredHost: string,
+  ) => {
+    const failure = (
+      detail: string,
+      reason: PullRequestProviderError["reason"] = "failed",
+      options?: { host?: string; retryAt?: number | undefined },
+    ) =>
+      new PullRequestProviderError({
+        provider: definition.kind,
+        operation: "readBitbucketServer",
+        ...options,
+        reason,
+        detail,
+      });
+
+    const unsupported = () =>
+      Effect.fail(
+        failure(
+          "Bitbucket Server browsing is read-only. Open the pull request on Bitbucket for this action.",
+        ),
+      );
     const read = Effect.fn("BitbucketServer.read")(function* <A>(
       host: string | undefined,
       path: string,
@@ -349,24 +367,26 @@ const make = Effect.gen(function* () {
       setThreadResolution: unsupported,
     };
     return provider;
-  }).pipe(
-    Effect.catch(() => Effect.undefined),
-    Effect.tap((provider) =>
-      Effect.sync(() => {
-        available = provider;
-      }),
-    ),
-    Effect.cachedWithTTL((exit) =>
-      Exit.isSuccess(exit) && exit.value ? "30 seconds" : "5 minutes",
-    ),
-  );
+  };
   return PullRequestHooks.of({
-    get: Effect.fn("PullRequestHooks.get")((kind, host) =>
-      kind === definition.kind && isServerHost(host)
-        ? Effect.map(probe, (provider) => (provider?.servesHost?.(host) ? provider : null))
-        : Effect.succeed(null),
-    ),
-    loaded: () => (available ? [available] : []),
+    get: Effect.fn("PullRequestHooks.get")(function* (kind, host) {
+      if ((kind !== bitbucket.kind && kind !== dataCenter.kind) || !isServerHost(host)) return null;
+      if (kind === dataCenter.kind) {
+        const current = yield* settings.getSettings.pipe(Effect.option);
+        const saved = current._tag === "Some" ? current.value.sourceControlHosts[kind] : undefined;
+        if (current._tag === "None" || saved?.serverUrl || saved?.accessToken) {
+          available.delete(kind);
+          return null;
+        }
+      }
+      if ((yield* probe) !== host) return null;
+      const existing = available.get(kind);
+      if (existing) return existing;
+      const provider = makeProvider(kind === dataCenter.kind ? dataCenter : bitbucket, host);
+      available.set(kind, provider);
+      return provider;
+    }),
+    loaded: () => [...available.values()],
   });
 });
 
