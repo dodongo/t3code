@@ -73,7 +73,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { InfoIcon, PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
 import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
@@ -765,6 +765,18 @@ export function EnvironmentProviderSettings({
               label={gt`Refresh provider status`}
             />
             <ProviderUpdatesAction />
+            {!readOnly &&
+            canManageProviders &&
+            Object.hasOwn(settings.providerInstances, "codex-stack") ? (
+              <Button
+                size="xs"
+                variant="outline"
+                render={<Link to="/welcome" hash={`agents:${environmentId}`} />}
+                aria-label={gt`Set up Agent Stack on ${{ environment: environmentLabel }}`}
+              >
+                <T>Set up Agent Stack</T>
+              </Button>
+            ) : null}
             {canAddProvider ? (
               <Button size="xs" variant="outline" onClick={openAddDialog}>
                 <PlusIcon />

@@ -266,6 +266,9 @@ describe("EnvironmentProviderSettings routing", () => {
     await using _screen = await render(panel());
     await expect.element(page.getByRole("switch", { name: "Enable Stack" }).first()).toBeVisible();
     await expect
+      .element(page.getByRole("link", { name: "Set up Agent Stack on Remote device" }))
+      .toHaveAttribute("href", "/welcome#agents:remote-device");
+    await expect
       .element(page.getByRole("switch", { name: "Enable Codex" }))
       .not.toBeInTheDocument();
   });

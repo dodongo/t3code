@@ -16,6 +16,11 @@ export const isLocalConnection = (connection: PreparedConnection | null) =>
   connection.target._tag !== "SshConnectionTarget" &&
   isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
 
+export const providerAuthCallbackMode = (connection: PreparedConnection | null) =>
+  connection?.target._tag === "PrimaryConnectionTarget" && isLocalConnection(connection)
+    ? "server"
+    : "client";
+
 const isLocalEnvironment = (environmentId: EnvironmentId) =>
   isLocalConnection(readPreparedConnection(environmentId));
 
@@ -26,7 +31,7 @@ const isLocalEnvironment = (environmentId: EnvironmentId) =>
  * minutes after the click once an install finishes.
  */
 export function readProviderAuthCallbackMode(environmentId: EnvironmentId): "server" | "client" {
-  return isLocalEnvironment(environmentId) ? "server" : "client";
+  return providerAuthCallbackMode(readPreparedConnection(environmentId));
 }
 
 // A loopback server can receive the provider's callback itself, unless the
