@@ -194,8 +194,6 @@
   "b1b6544a2908aef6": "Tickets",
   "883cb1fd1467ce6f": "Utilisation",
   "a08fa7fae2c83e8c": "Codex avec votre abonnement ChatGPT",
-  "a1dd2ca7b02c0f85": "ACP Registry",
-  "281495af8cfb8c0b": "Rechercher des agents compatibles avec Agent Client Protocol",
   "a4656c0da1840e7b": [["names"], " nécessite ", ["providerName"], " ", ["version"], " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ", ["latestVersion"], ". Passe au cask claude-code@latest : ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7976,8 +7974,6 @@
   "2d27e987622232bd": ["Supprimer le fournisseur ", ["provider"], " ?"],
   "df0b1926f0b24578": "Ajouter un fournisseur",
   "c269e209043238c5": "Afficher plus",
-  "b52d5696e3dd83ca": "Saisir manuellement",
-  "89f5fbe6118a6737": "Un ID du registre ou une commande de l’environnement",
   "3368bf13f62b9406": [["provider"], " ajouté"],
   "0f76020eb2fe072e": ["Se connecter à ", ["provider"]],
   "babcd67ab9473f54": "Détails",

@@ -194,8 +194,6 @@
   "b1b6544a2908aef6": "Zgłoszenia",
   "883cb1fd1467ce6f": "Użycie",
   "a08fa7fae2c83e8c": "Codex z Twoją subskrypcją ChatGPT",
-  "a1dd2ca7b02c0f85": "Rejestr ACP",
-  "281495af8cfb8c0b": "Szukaj agentów obsługujących Agent Client Protocol",
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " w wersji ", ["version"], " lub nowszej, ale cask Homebrew claude-code ma najwyżej ", ["latestVersion"], ". Przejdź na cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -8567,8 +8565,6 @@
   "2d27e987622232bd": ["Usunąć dostawcę ", ["provider"], "?"],
   "df0b1926f0b24578": "Dodaj dostawcę",
   "c269e209043238c5": "Pokaż więcej",
-  "b52d5696e3dd83ca": "Wprowadź ręcznie",
-  "89f5fbe6118a6737": "Identyfikator z rejestru albo polecenie w środowisku",
   "3368bf13f62b9406": ["Dodano dostawcę ", ["provider"]],
   "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
   "babcd67ab9473f54": "Szczegóły",

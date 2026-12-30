@@ -106,22 +106,6 @@ export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
 const ACP_AGENT_KEY = "acp";
 const ACP_MANUAL_KEY = "acp-manual";
 
-const ACP_OPTIONS: ReadonlyArray<NewProviderOption> = [
-  {
-    key: ACP_AGENT_KEY,
-    driverKind: ProviderDriverKind.make(ACP_REGISTRY_DRIVER),
-    label: msg("ACP Registry"),
-    searches: true,
-    note: msg("Search agents that speak the Agent Client Protocol"),
-  },
-  {
-    key: ACP_MANUAL_KEY,
-    driverKind: ProviderDriverKind.make(ACP_REGISTRY_DRIVER),
-    label: msg("Enter manually"),
-    note: msg("A registry ID, or a command on the environment"),
-  },
-];
-
 /** What the user chose for a provider that isn't added yet. */
 export interface NewProviderDraft {
   /** The registry agent that was picked, for the ACP Registry option. */
@@ -274,13 +258,8 @@ export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironm
         ...(driverKind === CODEX_DRIVER ? [CHATGPT_OPTION] : []),
       ])
       .filter(allowed);
-  return {
-    featured: options(true),
-    more: options(false),
-    agents: ACP_OPTIONS.filter(
-      (option) => isAgentStackDriver(option.driverKind) && allowed(option),
-    ),
-  };
+  const agents: NewProviderOption[] = [];
+  return { featured: options(true), more: options(false), agents };
 }
 
 /** Why the policy rules a provider out. Owning Codex's launch settings rules out ChatGPT's. */

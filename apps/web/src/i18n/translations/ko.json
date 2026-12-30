@@ -187,8 +187,6 @@
   "b1b6544a2908aef6": "이슈",
   "883cb1fd1467ce6f": "사용량",
   "a08fa7fae2c83e8c": "ChatGPT 구독으로 사용하는 Codex",
-  "a1dd2ca7b02c0f85": "ACP Registry",
-  "281495af8cfb8c0b": "Agent Client Protocol을 지원하는 에이전트 검색",
   "a4656c0da1840e7b": [["names"], "을(를) 사용하려면 ", ["providerName"], " ", ["version"], " 이상이 필요하지만 Homebrew claude-code cask에는 ", ["latestVersion"], "까지만 있습니다. claude-code@latest cask로 전환하세요: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7167,8 +7165,6 @@
   "2d27e987622232bd": [["provider"], " 제공자를 제거할까요?"],
   "df0b1926f0b24578": "제공자 추가",
   "c269e209043238c5": "더 보기",
-  "b52d5696e3dd83ca": "직접 입력",
-  "89f5fbe6118a6737": "레지스트리 ID 또는 환경의 명령",
   "3368bf13f62b9406": [["provider"], " 추가됨"],
   "0f76020eb2fe072e": [["provider"], "에 로그인"],
   "babcd67ab9473f54": "세부 정보",
