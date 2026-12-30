@@ -121,13 +121,19 @@ describe("makeProfileCooldownHooks", () => {
             model,
             preflight: { targets, command: [process.execPath, "-e", `process.exit(${exit})`] },
           });
-        expect(yield* check(instance, "amazon-bedrock/sol")).toContain("preflight");
+        expect(yield* check(instance, "amazon-bedrock/sol")).toContain("exit 1");
         expect(yield* check(claude.instanceId, "opus")).toContain("preflight");
         expect(yield* check(instance, "openai-codex/sol")).toBeUndefined();
         expect(
           yield* check(ProviderInstanceId.make("codex-stack"), "amazon-bedrock/sol"),
         ).toBeUndefined();
         expect(yield* check(instance, "amazon-bedrock/sol", 0)).toBeUndefined();
+        expect(
+          yield* hooks.profileUnavailable!({
+            ...selection,
+            preflight: { targets, command: [process.execPath + "/missing-probe"] },
+          }),
+        ).toContain("could not run");
       }),
     ),
   );
@@ -145,7 +151,7 @@ describe("makeProfileCooldownHooks", () => {
           });
         const checking = yield* Effect.forkChild(check("coworker"));
         yield* TestClock.adjust("7 seconds");
-        expect(yield* Fiber.join(checking)).toContain("preflight");
+        expect(yield* Fiber.join(checking)).toContain("timed out");
         expect(yield* check("reviewer")).toContain("preflight");
       }),
     ),

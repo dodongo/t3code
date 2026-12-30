@@ -53,7 +53,14 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
         )
         .pipe(
           Effect.timeout("7 seconds"),
-          Effect.match({ onFailure: () => false, onSuccess: (code) => code === 0 }),
+          Effect.match({
+            onFailure: (error) =>
+              error._tag === "TimeoutError"
+                ? "Provider preflight timed out."
+                : "Provider preflight could not run.",
+            onSuccess: (code) =>
+              code === 0 ? undefined : `Provider preflight failed (exit ${code}).`,
+          }),
         ),
   });
   const reservations = new Set<string>();
@@ -65,10 +72,11 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
         (target) =>
           target.providerInstanceId === providerInstanceId &&
           model.startsWith(target.modelPrefix ?? ""),
-      ) &&
-      !(yield* Cache.get(probes, preflight.command))
-    )
-      return "Provider preflight failed.";
+      )
+    ) {
+      const reason = yield* Cache.get(probes, preflight.command);
+      if (reason !== undefined) return reason;
+    }
     const key = `${profile.length}:${profile}${providerInstanceId.length}:${providerInstanceId}${model}`;
     const reserved = reservations.has(key);
     const now = yield* DateTime.now;
