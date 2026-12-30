@@ -713,7 +713,6 @@ function OpenAgentSetup({
   readonly onOpenTerminal: () => void;
 }) {
   const gt = useGT();
-  const instanceId = provider.instanceId;
   const name = agentName(provider);
   const [marks, setMarks] = useState<AgentSetupMarks>(NO_SETUP_MARKS);
   const { steps, current } = agentSetupSteps({
