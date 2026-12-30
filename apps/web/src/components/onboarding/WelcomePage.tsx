@@ -1,3 +1,4 @@
+import { isAgentStackDriver } from "@t3tools/shared/agentStack";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -563,8 +564,13 @@ function useWelcomeAgents(environmentId: EnvironmentId) {
   return {
     providers,
     serverConfig,
-    ...groupWelcomeAgents(providers, serverConfig?.settings, agentName, (provider) =>
-      isManagedDriverAllowed(managedPolicy, provider.driver),
+    ...groupWelcomeAgents(
+      providers,
+      serverConfig?.settings,
+      agentName,
+      (provider) =>
+        isAgentStackDriver(provider.driver) &&
+        isManagedDriverAllowed(managedPolicy, provider.driver),
     ),
   };
 }
@@ -620,7 +626,9 @@ function AgentsSection({
     setMoreOpen(true);
   }
   const showMore = moreOpen ?? false;
-  const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
+  const acpAllowed =
+    isAgentStackDriver(ACP_REGISTRY_DRIVER_KIND) &&
+    isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const settings = serverConfig?.settings;
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, settings);
   const setupModeLocked = (provider: ServerProvider) =>

@@ -1,3 +1,4 @@
+import { isAgentStackDriver } from "@t3tools/shared/agentStack";
 import {
   AuthProvidersManageScope,
   sessionGrantsScope,
@@ -333,7 +334,6 @@ export function isProviderInstanceVisible(
   );
 }
 
-const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 const ALWAYS_LISTED_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
 
@@ -346,10 +346,9 @@ export interface ProviderInstanceRow {
   readonly isDefault: boolean;
 }
 
-/** Every instance Settings → Providers lists for an environment; `targetInstanceId` always shows. */
+/** Agent Stack accounts in Settings, including a directly linked disabled account. */
 export function deriveProviderInstanceRows(
   settings: Pick<ServerSettings, "providerInstances">,
-  serverProviders: ReadonlyArray<Pick<ServerProvider, "instanceId">>,
   targetInstanceId?: ProviderInstanceId,
 ): ReadonlyArray<ProviderInstanceRow> {
   const byDriver = new Map<ProviderDriverKind, ProviderInstanceRow[]>();
@@ -367,13 +366,8 @@ export function deriveProviderInstanceRows(
   const rows: ProviderInstanceRow[] = [];
   for (const definition of providerClients.definitions) {
     const driver = definition.driverKind;
+    if (!isAgentStackDriver(driver)) continue;
     const defaultInstanceId = defaultInstanceIdForDriver(driver);
-    if (
-      driver === CURSOR_DRIVER &&
-      !serverProviders.some((provider) => provider.instanceId === defaultInstanceId)
-    ) {
-      continue;
-    }
     const explicitInstance = settings.providerInstances?.[defaultInstanceId];
     // An instance of another driver can own this id; it is listed under its own driver.
     const slotTakenByOtherDriver =
@@ -393,10 +387,8 @@ export function deriveProviderInstanceRows(
     rows.push(
       ...(byDriver.get(driver) ?? []).filter((row) => row.instanceId !== defaultInstanceId),
     );
-    byDriver.delete(driver);
   }
-  // Drivers this build does not know keep their rows, so a fork's instances stay reachable.
-  return [...rows, ...[...byDriver.values()].flat()];
+  return rows;
 }
 
 export function providerInstanceName(instance: ProviderInstanceConfig): string {

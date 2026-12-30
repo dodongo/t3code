@@ -53,6 +53,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+import { isAgentStackDriver } from "@t3tools/shared/agentStack";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
@@ -1081,12 +1082,13 @@ function migrateLegacyProviderSettings(
 }
 
 type DriverAllowed = (driver: ProviderDriverKind) => boolean;
-const anyDriver: DriverAllowed = () => true;
 
 function resolveTextGenerationProvider(
   settings: ServerSettings,
-  isDriverAllowed: DriverAllowed = anyDriver,
+  policyAllows?: DriverAllowed,
 ): ServerSettings {
+  const isDriverAllowed: DriverAllowed = (driver) =>
+    isAgentStackDriver(driver) && (policyAllows?.(driver) ?? true);
   const selection = settings.textGenerationModelSelection;
   return isModelSelectionProviderEnabled(settings, selection) &&
     isDriverAllowed(

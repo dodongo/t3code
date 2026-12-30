@@ -525,6 +525,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps old settings but uses an Agent Stack account for text generation", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const id = ProviderInstanceId.make("old_account");
+      const driver = ProviderDriverKind.make("cursor");
+      const next = yield* service.updateSettings({
+        providerInstances: { [id]: { driver, enabled: true } },
+        textGenerationModelSelection: { instanceId: id, model: "auto" },
+      });
+      assert.equal(next.providerInstances[id]?.driver, driver);
+      assert.equal(next.textGenerationModelSelection.instanceId, "codex");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("falls back to enabled instance codex after disabling the selection", () =>
     Effect.scoped(
       Effect.gen(function* () {

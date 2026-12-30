@@ -526,7 +526,7 @@ export function EnvironmentProviderSettings({
     },
   );
 
-  const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId).filter((row) =>
+  const rows = deriveProviderInstanceRows(settings, openInstanceId).filter((row) =>
     isProviderInstanceVisible(settings, row.instanceId, projectIds, openInstanceId),
   );
   // A provider that was asked for but is gone is not swapped for another account.

@@ -1,5 +1,4 @@
 import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -8,7 +7,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -1204,20 +1202,3 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
     });
   },
 );
-
-export const layer = (resolveLaunch: Effect.Effect<CursorSdkWorkerLaunch>) =>
-  Layer.effect(
-    CursorAgentSdk.CursorAgentSdkRunner,
-    Effect.gen(function* () {
-      const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
-      return yield* makeCursorAgentSdkProcessRunner({
-        resolveLaunch,
-        protocolLoggerFor: (input) =>
-          CursorAgentSdk.makeCursorAgentSdkProtocolLogger({
-            nativeEventLogger,
-            threadId: input.threadId,
-            providerSessionId: input.providerSessionId,
-          }),
-      });
-    }),
-  );

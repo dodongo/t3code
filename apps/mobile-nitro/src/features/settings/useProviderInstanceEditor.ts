@@ -72,7 +72,7 @@ export function useProviderInstanceEditor(
     );
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
-  const streamedRow = deriveProviderInstanceRows(settings, providers, instanceId).find(
+  const streamedRow = deriveProviderInstanceRows(settings, instanceId).find(
     (candidate) => candidate.instanceId === instanceId,
   );
   const [storedSaves, setSaves] = useState(() =>

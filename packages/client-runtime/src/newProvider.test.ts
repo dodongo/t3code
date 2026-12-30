@@ -1,3 +1,4 @@
+import { AGENT_STACK_IDENTITIES } from "@t3tools/shared/agentStack";
 import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -65,6 +66,14 @@ const view = (form: NewProviderForm, ...environments: ProvidersEnvironment[]) =>
   newProviderView(form, environments)!;
 
 describe("new provider", () => {
+  it("offers only Agent Stack harnesses and no external ACP agents", () => {
+    const { featured, more, agents } = newProviderOptions([environment("mac")]);
+    expect(new Set([...featured, ...more].map(({ driverKind }) => driverKind))).toEqual(
+      new Set(AGENT_STACK_IDENTITIES.map(([, driver]) => driver)),
+    );
+    expect(agents).toEqual([]);
+  });
+
   it("adds a signed-in config folder as another account, with an ID free on every environment", () => {
     const work = { driver: claude.driverKind, displayName: "Work" };
     const mac = environment("mac");
@@ -91,8 +100,13 @@ describe("new provider", () => {
   it("adds an agent only where its download worked", async () => {
     const mac = environment("mac");
     const mini = environment("mini");
-    const [registry] = newProviderOptions([mac, mini]).agents;
-    let form = chooseNewProvider(newProviderForm([mac, mini]), registry!, uuid);
+    const registry = {
+      key: "acp",
+      driverKind: ProviderDriverKind.make("acpRegistry"),
+      label: "ACP Registry",
+      searches: true,
+    } as const;
+    let form = chooseNewProvider(newProviderForm([mac, mini]), registry, uuid);
     form = toggleNewProviderEnvironment(form, mac.environmentId);
     form = toggleNewProviderEnvironment(form, mini.environmentId);
     form = chooseAcpAgent(form, {
@@ -184,8 +198,12 @@ describe("new provider", () => {
 
   it("keeps a command's variables as typed and sends them once they are right", () => {
     const mac = environment("mac");
-    const [, manual] = newProviderOptions([mac]).agents;
-    let form = chooseNewProvider(newProviderForm([mac]), manual!, uuid);
+    const manual = {
+      key: "acp-manual",
+      driverKind: ProviderDriverKind.make("acpRegistry"),
+      label: "Enter manually",
+    };
+    let form = chooseNewProvider(newProviderForm([mac]), manual, uuid);
     form = updateNewProvider(form, { label: "Dash", config: { source: "local" } });
     expect(view(form, mac).problems).toEqual(["config.commandPath"]);
     form = updateNewProvider(form, { config: { source: "local", commandPath: "dsh" } });

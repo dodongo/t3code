@@ -105,7 +105,6 @@ import {
 } from "@t3tools/contracts/project";
 
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -298,7 +297,6 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -4220,30 +4218,13 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
             ),
-          [WS_METHODS.serverSearchAcpRegistry]: (input) =>
-            acpRegistryCatalog
-              .search(input)
-              .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
-          [WS_METHODS.serverPrepareAcpRegistryAgent]: (input) =>
-            Effect.annotateCurrentSpan({ "acp_registry.agent_id": input.agentId }).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  const blocked = ManagedProviders.disallowedDriverReason(
-                    serverSettings.managedPolicy,
-                    ProviderDriverKind.make("acpRegistry"),
-                  );
-                  return blocked === undefined
-                    ? acpRegistryCatalog
-                        .prepare(input)
-                        .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError))
-                    : Effect.fail(
-                        new AcpRegistryOperationError({
-                          reason: "install_failed",
-                          message: blocked,
-                        }),
-                      );
-                }),
-              ),
+          [WS_METHODS.serverSearchAcpRegistry]: () => Effect.succeed({ agents: [] }),
+          [WS_METHODS.serverPrepareAcpRegistryAgent]: () =>
+            Effect.fail(
+              new AcpRegistryOperationError({
+                reason: "registry_unavailable",
+                message: "This server supports only Agent Stack harnesses.",
+              }),
             ),
           [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: (input) =>
             Effect.annotateCurrentSpan({ "acp_registry.agent_id": input.agentId }).pipe(

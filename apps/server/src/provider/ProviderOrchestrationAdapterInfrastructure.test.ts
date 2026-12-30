@@ -52,15 +52,17 @@ it.effect("subagent threads stored under a legacy id keep it when re-derived", (
   }),
 );
 
-it.live("spawns the __cursor-sdk-worker CLI fast path and shuts down cleanly on close", () =>
+it.live("spawns the Cursor SDK test worker and shuts down cleanly on close", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
       const executable = yield* HostProcess.ExecutablePath;
-      const entry = yield* path.fromFileUrl(new URL("../bin.ts", import.meta.url));
+      const entry = yield* path.fromFileUrl(
+        new URL("./testFixtures/cursorSdkWorker.mjs", import.meta.url),
+      );
       const handle = yield* spawner.spawn(
-        ChildProcess.make(executable, [entry, "__cursor-sdk-worker"], {
+        ChildProcess.make(executable, [entry], {
           stdin: { stream: "pipe", endOnDone: false },
           stdout: "pipe",
           stderr: "pipe",

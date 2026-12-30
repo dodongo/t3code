@@ -472,7 +472,7 @@ export function loggedCursorSendOptions(
   };
 }
 
-export function makeCursorAgentSdkProtocolLogger(input: {
+function makeCursorAgentSdkProtocolLogger(input: {
   readonly nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger | undefined;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];

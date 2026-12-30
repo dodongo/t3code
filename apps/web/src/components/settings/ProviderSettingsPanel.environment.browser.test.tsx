@@ -313,7 +313,7 @@ describe("EnvironmentProviderSettings routing", () => {
     );
   });
 
-  it("routes explicit ACP browser authentication consent to the selected environment", async () => {
+  it("does not expose authentication for an old ACP account opened by id", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");
     const action = {
@@ -341,16 +341,11 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ openInstanceId: instanceId }));
     const link = page.getByRole("link", { name: "Continue authentication" });
-    link.element().addEventListener("click", (event) => event.preventDefault());
-    await userEvent.click(link);
-
-    expect(state.acceptUrlAuth).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId, elicitationId: action.elicitationId },
-    });
+    expect(link.elements()).toHaveLength(0);
+    expect(state.acceptUrlAuth).not.toHaveBeenCalled();
   });
 
-  it("lists an ACP instance once when its id is a built-in driver's default id", async () => {
+  it("does not present an ACP instance as the built-in driver whose id it owns", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("antigravity");
     state.settings = {
@@ -374,9 +369,7 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel());
     const rows = page.getByRole("navigation").getByRole("button", { name: /Antigravity/ });
-    await expect.element(rows.first()).toBeVisible();
-
-    expect(rows.elements()).toHaveLength(1);
+    expect(rows.elements()).toHaveLength(0);
   });
 
   it("lets a signed-out managed Codex account switch to the existing CLI", async () => {
@@ -428,7 +421,7 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings instance removal", () => {
-  it("offers delete for an ACP instance whose id is a built-in driver's default id", async () => {
+  it("keeps a saved ACP instance intact when opening its former settings link", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("antigravity");
     state.settings = {
@@ -444,8 +437,10 @@ describe("EnvironmentProviderSettings instance removal", () => {
     };
     await using _screen = await render(panel({ openInstanceId: instanceId }));
 
-    await userEvent.click(page.getByRole("button", { name: "More actions for Antigravity" }));
-    await expect.element(page.getByRole("menuitem", { name: "Remove provider" })).toBeVisible();
+    expect(
+      page.getByRole("button", { name: "More actions for Antigravity" }).elements(),
+    ).toHaveLength(0);
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
   });
 
   it("deletes a custom instance only once the user confirms", async () => {

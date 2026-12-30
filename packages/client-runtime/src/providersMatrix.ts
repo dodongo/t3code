@@ -355,7 +355,7 @@ export function buildProviderRows(
     const { config, providers, environmentId } = environment;
     if (config === null) continue;
     const projectIds = selectedProjectIds(groups, selectedProjectKey, environmentId);
-    for (const instance of deriveProviderInstanceRows(config.settings, providers)) {
+    for (const instance of deriveProviderInstanceRows(config.settings)) {
       const provider = providers.find((entry) => entry.instanceId === instance.instanceId);
       const enablement = resolveProviderInstanceEnablement(
         config.settings,

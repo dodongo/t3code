@@ -1,3 +1,4 @@
+import { isAgentStackDriver } from "@t3tools/shared/agentStack";
 import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
@@ -100,7 +101,7 @@ const CHATGPT_OPTION: NewProviderOption = {
 
 /** The providers Add provider offers by name; ACP Registry agents are found by searching. */
 export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
-  providerClients.definitions.filter(({ driverKind }) => driverKind !== ACP_REGISTRY_DRIVER);
+  providerClients.definitions.filter(({ driverKind }) => isAgentStackDriver(driverKind));
 
 const ACP_AGENT_KEY = "acp";
 const ACP_MANUAL_KEY = "acp-manual";
@@ -276,7 +277,9 @@ export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironm
   return {
     featured: options(true),
     more: options(false),
-    agents: ACP_OPTIONS.filter(allowed),
+    agents: ACP_OPTIONS.filter(
+      (option) => isAgentStackDriver(option.driverKind) && allowed(option),
+    ),
   };
 }
 

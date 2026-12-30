@@ -1,3 +1,12 @@
+import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
+import { CopilotDriver } from "@t3tools/provider-copilot/server";
+import { CursorDriver } from "@t3tools/provider-cursor/server";
+import { FxDriver } from "@t3tools/provider-fx/server";
+import { KiroDriver } from "@t3tools/provider-kiro/server";
+import { MuseDriver } from "@t3tools/provider-muse/server/driver";
+import { OpenCodeDriver } from "@t3tools/provider-opencode/server/driver";
+import { AGENT_STACK_IDENTITIES } from "@t3tools/shared/agentStack";
+import { BUILT_IN_DRIVERS, BUILT_IN_USAGE_DRIVERS } from "./builtInDrivers.ts";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -27,6 +36,47 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("registers only Agent Stack for sessions and usage, including after a project override", () => {
+    const drivers = AGENT_STACK_IDENTITIES.map(([, driver]) => driver).sort();
+    for (const registry of [BUILT_IN_DRIVERS, BUILT_IN_USAGE_DRIVERS]) {
+      expect(registry.map(({ driverKind }) => driverKind).sort()).toEqual(drivers);
+    }
+    const legacyDrivers = [
+      AcpRegistryDriver,
+      CopilotDriver,
+      CursorDriver,
+      FxDriver,
+      KiroDriver,
+      MuseDriver,
+      OpenCodeDriver,
+    ];
+    const legacy = ProviderInstanceId.make("old");
+    const settings = settingsWith({
+      providerInstances: {
+        [instanceId]: { driver: ProviderDriverKind.make("codex") },
+        ...Object.fromEntries(
+          legacyDrivers.map(({ driverKind }) => [
+            driverKind,
+            { driver: driverKind, enabled: true },
+          ]),
+        ),
+        [legacy]: { driver: CursorDriver.driverKind, enabled: false },
+      },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [legacy]: { enabled: true } } },
+      },
+    });
+    const instances = deriveProviderInstanceConfigMap(settings);
+    expect(
+      Object.values(instances)
+        .map(({ driver }) => driver)
+        .sort(),
+    ).toEqual([...drivers, "codex"].sort());
+    expect(instances[legacy]).toBeUndefined();
+    expect(instances[instanceId]).toEqual(settings.providerInstances[instanceId]);
+    expect(settings.providerInstances[legacy]?.enabled).toBe(false);
+  });
+
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {
