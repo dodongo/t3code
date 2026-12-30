@@ -292,7 +292,7 @@ export const resolveCodexStackProfile = (
  * cannot name one.
  */
 export const codexStackSessionId = (threadId: string): string | undefined =>
-  /^(?:mcp|thread):[\w.:%!~*'()-]+$/.test(threadId)
+  /^(?:(?:mcp|thread):[\w.:%!~*'()-]+|workflow:[a-f0-9]{64})$/.test(threadId)
     ? `t3-${Hex.encode(sha256(new TextEncoder().encode(threadId)))}`
     : /^(?!(?:\.{1,2}|slow-commands|t3-[a-f0-9]{64})$)[\w.-]{1,160}$/i.test(threadId)
       ? threadId

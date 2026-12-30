@@ -389,6 +389,10 @@ describe("codexStack", () => {
 
   it.effect.each([
     [
+      "workflow:" + "0".repeat(64),
+      "t3-8dc0e73c0b127df3bdd5eb3010a87a071ffb5c868157fd2e5ffb0a234547b35d",
+    ],
+    [
       "mcp:launch:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "t3-267224e329b9c8cac2f738e7663319b09d3f981f04eec90feef0123367def543",
     ],
@@ -712,6 +716,9 @@ describe("codexStack", () => {
         "a/b",
         "slow-commands",
         "mcp:../bad",
+        "workflow:../bad",
+        "workflow:" + "a".repeat(63),
+        "workflow:" + "g".repeat(64),
         "thread:delegated-task:../bad",
         "t3-267224e329b9c8cac2f738e7663319b09d3f981f04eec90feef0123367def543",
       ]) {
