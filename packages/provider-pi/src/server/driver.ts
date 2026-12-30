@@ -3,6 +3,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { PiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -21,6 +22,7 @@ import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
 import type { PiAdapterDriverEnv } from "./adapter.ts";
 import { PiProviderCapabilities } from "./capabilities.ts";
+import { makePiAuth } from "./auth.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -59,7 +61,8 @@ export type PiDriverEnv =
   | FileSystem.FileSystem
   | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
-  | Path.Path;
+  | Path.Path
+  | SecureRandom.SecureRandom;
 
 const withInstanceIdentity =
   (input: {
@@ -218,6 +221,17 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     );
 
+    const auth = enabled
+      ? yield* makePiAuth({
+          instanceId,
+          binaryPath: effectiveConfig.binaryPath,
+          cwd: probeCwd,
+          environment: processEnv,
+          prepareCwd: fileSystem.makeDirectory(probeCwd, { recursive: true }),
+          onChanged: snapshot.refresh.pipe(Effect.ignore),
+        })
+      : undefined;
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -252,6 +266,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
             ),
       orchestrationAdapter,
       textGeneration,
+      ...(auth ? { auth } : {}),
     } satisfies ProviderInstance;
   }),
 };
