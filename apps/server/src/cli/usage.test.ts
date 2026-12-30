@@ -488,7 +488,7 @@ describe("t3 settings refresh-providers", () => {
         if (result._tag === "Failure") {
           assert.notInclude(String(result.failure.cause), "private error");
         }
-        assert.deepEqual(
+        assert.sameDeepMembers(
           requests
             .filter((request) => request._tag === "Request")
             .map((request) => request.payload),

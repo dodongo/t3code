@@ -735,13 +735,13 @@ function AgentsSection({
     unsupported: gt`Sign-in unsupported`,
   };
 
-  const cancelStackSignIn = async () => {
+  const cancelStackSignIn = async (skip = false) => {
     if (stackStopping || stackCurrentId === undefined) return;
     setStackStopping(true);
     setStackError(null);
     const failure = await setup.cancelGuidedSignIn(stackCurrentId);
     setStackStopping(false);
-    if (failure === null) setStackQueue([]);
+    if (failure === null) setStackQueue(skip ? stackQueue.slice(1) : []);
     else setStackError(failure);
   };
 
@@ -883,6 +883,15 @@ function AgentsSection({
                   }}
                 >
                   <T>Sign in to Agent Stack</T>
+                </Button>
+              ) : stackQueue.length > 1 ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={stackStopping}
+                  onClick={() => void cancelStackSignIn(true)}
+                >
+                  <T>Skip</T>
                 </Button>
               ) : null}
               <Button

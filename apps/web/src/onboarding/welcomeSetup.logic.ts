@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts/providerSetup";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import { AGENT_STACK_IDENTITIES } from "@t3tools/shared/agentStack";
 
 import {
   readCodexSetupMode,
@@ -271,13 +272,6 @@ export const enqueueSetup = <Id>(queue: ReadonlyArray<Id>, ids: ReadonlyArray<Id
  */
 export const openSetupAgent = <Id>(queue: ReadonlyArray<Id>, needsWork: (id: Id) => boolean) =>
   queue.find(needsWork) ?? null;
-
-const AGENT_STACK_IDENTITIES = [
-  ["codex-stack", "codex", "Codex Stack"],
-  ["claudeAgent", "claudeAgent", "Claude Code"],
-  ["antigravity", "antigravity", "Antigravity"],
-  ["pi", "pi", "Pi"],
-] as const;
 
 export function agentStackSignInEntries(
   providers: ReadonlyArray<ServerProvider> | null,

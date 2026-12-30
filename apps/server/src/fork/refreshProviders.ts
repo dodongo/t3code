@@ -1,5 +1,6 @@
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { AGENT_STACK_IDENTITIES } from "@t3tools/shared/agentStack";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -31,7 +32,7 @@ export const refreshProvidersCommand = Command.make("refresh-providers", {
           Effect.gen(function* () {
             const refresh = client[WS_METHODS.serverRefreshProviders];
             const { providers } = yield* refresh({});
-            const stackIds = ["codex-stack", "claudeAgent", "antigravity", "pi"];
+            const stackIds: readonly string[] = AGENT_STACK_IDENTITIES.map(([id]) => id);
             if (!providers.some((provider) => provider.instanceId === "codex-stack")) {
               yield* refresh({ refreshModels: true, omitProviders: true });
               return false;
@@ -40,28 +41,32 @@ export const refreshProvidersCommand = Command.make("refresh-providers", {
               providers.map((provider) => [String(provider.instanceId), provider]),
             );
             let refreshFailed = false;
-            for (const provider of providers) {
-              const { instanceId } = provider;
-              if (
-                !provider.enabled ||
-                !provider.installed ||
-                (stackIds.includes(instanceId) && provider.auth.status === "unauthenticated")
-              )
-                continue;
-              const result = yield* refresh({ instanceId, refreshModels: true }).pipe(
-                Effect.result,
-              );
-              if (result._tag === "Failure") {
-                refreshFailed = true;
-                snapshots.delete(instanceId);
-              } else {
-                const current = result.success.providers.find(
-                  (entry) => entry.instanceId === instanceId,
+            yield* Effect.forEach(
+              providers,
+              Effect.fnUntraced(function* (provider) {
+                const { instanceId } = provider;
+                if (
+                  !provider.enabled ||
+                  !provider.installed ||
+                  (stackIds.includes(instanceId) && provider.auth.status === "unauthenticated")
+                )
+                  return;
+                const result = yield* refresh({ instanceId, refreshModels: true }).pipe(
+                  Effect.result,
                 );
-                if (current) snapshots.set(instanceId, current);
-                else snapshots.delete(instanceId);
-              }
-            }
+                if (result._tag === "Failure") {
+                  refreshFailed = true;
+                  snapshots.delete(instanceId);
+                } else {
+                  const current = result.success.providers.find(
+                    (entry) => entry.instanceId === instanceId,
+                  );
+                  if (current) snapshots.set(instanceId, current);
+                  else snapshots.delete(instanceId);
+                }
+              }),
+              { concurrency: 2, discard: true },
+            );
             let signedOut = false;
             for (const id of stackIds) {
               const provider = snapshots.get(id);

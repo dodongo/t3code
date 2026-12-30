@@ -888,6 +888,24 @@ it("guides sign-in serially on the selected SSH computer and opens the local bro
   expect(state.openTerminal).not.toHaveBeenCalled();
 });
 
+it("skips an unfinished sign-in and moves to Pi on the same computer", async () => {
+  setup([stackCodex(signedOut), agent("pi", "Pi", signedOut)], STACK_INSTANCES);
+  signInsStartWith({ "codex-stack": codexDeviceCode });
+  await using _screen = await mountWelcome(ubuntuId);
+  await click("Sign in to Agent Stack");
+  await vi.waitFor(() => expect(pageText()).toContain("K7QF-2MXD"));
+  await click("Skip");
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledTimes(2));
+  expect(state.cancelProviderAuth).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ubuntuId,
+    input: { instanceId: "codex-stack", flowId: "codex-stack-flow" },
+  });
+  expect(state.startProviderAuth).toHaveBeenLastCalledWith({
+    environmentId: ubuntuId,
+    input: { instanceId: "pi", callbackMode: "client" },
+  });
+});
+
 it("blocks Agent Stack sign-in without provider permission", async () => {
   setup([stackCodex(signedOut)], STACK_INSTANCES, false);
   await using _screen = await mountWelcome();
