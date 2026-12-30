@@ -649,7 +649,7 @@ export const AntigravityDriver: ProviderDriver<
               ...snapshot,
               setup: {
                 ...snapshot.setup,
-                canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
+                canAuthenticate: !stackLoginBlocked && (snapshot.setup?.canAuthenticate ?? true),
                 canInstall,
               },
             },

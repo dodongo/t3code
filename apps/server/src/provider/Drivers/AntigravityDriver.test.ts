@@ -843,6 +843,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(
           (yield* managed.readRequests).find((r) => r.method === "auth/login")?.params?.methodId,
         ).toBe("gemini-api-key");
+        expect((yield* h.instance.snapshot.getSnapshot).setup?.canAuthenticate).toBe(true);
+        expect((yield* managed.instance.snapshot.getSnapshot).setup?.canAuthenticate).toBe(false);
         for (const launch of managed.launches) expect(launch.credentialKeys).toEqual([]);
         yield* managed.assertClosed;
         expect(h.launches.find((launch) => launch.agent)?.profileDirectory).toBe(profile);

@@ -16,6 +16,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { PtyAdapter } from "@t3tools/shared/PtyAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -158,6 +159,33 @@ const create = (
   });
 
 it.layer(layerTest)("PiDriver workspace discovery", (it) => {
+  it.effect("advertises device sign-in only for a managed Pi with a terminal", () =>
+    Effect.gen(function* () {
+      const { spawner } = yield* makePiSpawner();
+      const managed = PiDriver.create({
+        instanceId: ProviderInstanceId.make("pi"),
+        displayName: undefined,
+        accentColor: undefined,
+        environment: [],
+        enabled: true,
+        config: { ...PiDriver.defaultConfig(), binaryPath: "/bin/pi-agent-stack" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const unavailable = yield* managed;
+      assert.isUndefined(unavailable.auth);
+      assert.isNotTrue((yield* unavailable.snapshot.getSnapshot).setup?.canAuthenticate);
+      const instance = yield* managed.pipe(
+        Effect.provideService(PtyAdapter, { spawn: () => Effect.die("Unexpected sign-in") }),
+      );
+      assert.isDefined(instance.auth);
+      assert.isTrue((yield* instance.snapshot.getSnapshot).setup?.canAuthenticate);
+      yield* instance.snapshot.refresh;
+      assert.isTrue((yield* instance.snapshot.getSnapshot).setup?.canAuthenticate);
+    }),
+  );
+
   it.effect("declares skill deny list and session environment support before loading", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();

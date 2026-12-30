@@ -70,11 +70,13 @@ const withInstanceIdentity =
     readonly displayName: string | undefined;
     readonly accentColor: string | undefined;
     readonly continuationGroupKey: string;
+    readonly canAuthenticate: boolean;
   }) =>
   (snapshot: ServerProviderDraft): ServerProvider => ({
     ...snapshot,
     instanceId: input.instanceId,
     driver: DRIVER_KIND,
+    setup: { canAuthenticate: input.canAuthenticate, canInstall: false },
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     continuation: { groupKey: input.continuationGroupKey },
@@ -109,12 +111,6 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
-    });
-    const stampIdentity = withInstanceIdentity({
-      instanceId,
-      displayName,
-      accentColor,
-      continuationGroupKey: continuationIdentity.continuationKey,
     });
     const effectiveConfig = {
       ...config,
@@ -160,6 +156,26 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     });
 
+    const auth = enabled
+      ? yield* makePiAuth({
+          instanceId,
+          binaryPath: effectiveConfig.binaryPath,
+          cwd: probeCwd,
+          environment: processEnv,
+          prepareCwd: fileSystem.makeDirectory(probeCwd, { recursive: true }),
+          onChanged: Effect.suspend((): Effect.Effect<void> =>
+            snapshot.refresh.pipe(Effect.ignore),
+          ),
+        })
+      : undefined;
+
+    const stampIdentity = withInstanceIdentity({
+      instanceId,
+      displayName,
+      canAuthenticate: auth !== undefined,
+      accentColor,
+      continuationGroupKey: continuationIdentity.continuationKey,
+    });
     const checkProvider = fileSystem
       .makeDirectory(probeCwd, { recursive: true })
       .pipe(
@@ -220,17 +236,6 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
           }),
       ),
     );
-
-    const auth = enabled
-      ? yield* makePiAuth({
-          instanceId,
-          binaryPath: effectiveConfig.binaryPath,
-          cwd: probeCwd,
-          environment: processEnv,
-          prepareCwd: fileSystem.makeDirectory(probeCwd, { recursive: true }),
-          onChanged: snapshot.refresh.pipe(Effect.ignore),
-        })
-      : undefined;
 
     return {
       instanceId,

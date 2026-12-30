@@ -901,7 +901,7 @@ it("blocks Agent Stack sign-in without provider permission", async () => {
 it("retries an auth error and stops the guided run while its retry is still starting", async () => {
   setup([stackCodex(signedOut), agent("pi", "Pi", signedOut)], STACK_INSTANCES);
   state.readPreparedConnection.mockReturnValue({
-    target: { _tag: "BearerConnectionTarget" },
+    target: { _tag: "PrimaryConnectionTarget" },
     httpBaseUrl: "http://localhost:1234",
   });
   const retry = Promise.withResolvers<unknown>();
