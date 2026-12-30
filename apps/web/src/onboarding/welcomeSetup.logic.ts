@@ -1,4 +1,8 @@
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
 import type {
   ProviderAuthInteraction,
   ProviderAuthState,
@@ -267,3 +271,48 @@ export const enqueueSetup = <Id>(queue: ReadonlyArray<Id>, ids: ReadonlyArray<Id
  */
 export const openSetupAgent = <Id>(queue: ReadonlyArray<Id>, needsWork: (id: Id) => boolean) =>
   queue.find(needsWork) ?? null;
+
+const AGENT_STACK_IDENTITIES = [
+  ["codex-stack", "codex", "Codex Stack"],
+  ["claudeAgent", "claudeAgent", "Claude Code"],
+  ["antigravity", "antigravity", "Antigravity"],
+  ["pi", "pi", "Pi"],
+] as const;
+
+export function agentStackSignInEntries(
+  providers: ReadonlyArray<ServerProvider> | null,
+  settings: ComputerSettings | undefined,
+  allowed: (driver: ProviderDriverKind) => boolean,
+) {
+  if (settings?.providerInstances[ProviderInstanceId.make("codex-stack")]?.driver !== "codex") {
+    return null;
+  }
+  return AGENT_STACK_IDENTITIES.map(([identity, kind, name]) => {
+    const instanceId = ProviderInstanceId.make(identity);
+    const driver = ProviderDriverKind.make(kind);
+    const provider = providers?.find(
+      (entry) => entry.instanceId === instanceId && entry.driver === driver,
+    );
+    return {
+      instanceId,
+      name,
+      provider,
+      status: agentStackSignInStatus(provider, settings, allowed(driver)),
+    };
+  });
+}
+
+function agentStackSignInStatus(
+  provider: ServerProvider | undefined,
+  settings: ComputerSettings,
+  allowed: boolean,
+): "ready" | "signIn" | "denied" | "disabled" | "unavailable" | "unsupported" {
+  if (!allowed) return "denied";
+  if (!provider) return "unavailable";
+  if (welcomeAgentState(provider, settings) === "disabled") return "disabled";
+  if (!provider.installed || !isProviderAvailable(provider) || isBrokenVersion(provider)) {
+    return "unavailable";
+  }
+  if (provider.auth.status === "authenticated") return "ready";
+  return provider.setup?.canAuthenticate ? "signIn" : "unsupported";
+}

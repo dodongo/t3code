@@ -80,6 +80,7 @@ import {
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
 import {
+  agentStackSignInEntries,
   openSetupAgent,
   setUpInstance,
   welcomeSetupStep,
@@ -333,6 +334,7 @@ export function WelcomePage({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             <AgentsSection
+              key={environmentId}
               environmentId={environmentId}
               label={label}
               isPrimary={isPrimary}
@@ -586,7 +588,7 @@ function AgentsSection({
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
-  const { serverConfig, checking, readyCount, firstClass, found, available } =
+  const { providers, serverConfig, checking, readyCount, firstClass, found, available } =
     useWelcomeAgents(environmentId);
   const guided = [...firstClass, ...found.filter(welcomeGuidesSignIn)];
   const unguided = found.filter((provider) => !welcomeGuidesSignIn(provider));
@@ -602,6 +604,10 @@ function AgentsSection({
   const [terminalSession, setTerminalSession] = useState<AgentTerminalSession | null>(null);
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const [addingProvider, setAddingProvider] = useState(false);
+  const [stackQueue, setStackQueue] = useState<ReadonlyArray<ProviderInstanceId>>([]);
+  const [stackStopping, setStackStopping] = useState(false);
+  const [stackError, setStackError] = useState<string | null>(null);
+  const [stackChecking, setStackChecking] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
@@ -706,11 +712,51 @@ function AgentsSection({
       ) || unguided.some((provider) => provider.instanceId === instanceId),
     onCancel: closeTerminalFor,
   });
-  const canSetUp = canManageProviders && serverConfig !== null;
+  const canSetUp = canManageProviders && serverConfig !== null && stackQueue.length === 0;
   const toSetUp = guided.filter((provider) => stepOf(provider) !== "done");
   const needsWork = (instanceId: ProviderInstanceId) =>
     toSetUp.some((provider) => provider.instanceId === instanceId);
   const openId = openSetupAgent(setup.queue, needsWork);
+  const stackEntries = agentStackSignInEntries(
+    providers,
+    settings,
+    (driver) => canManageProviders && isManagedDriverAllowed(managedPolicy, driver),
+  );
+  const stackPending = stackEntries?.filter((entry) => entry.status === "signIn") ?? [];
+  const stackCurrentId = stackQueue[0];
+  const stackCurrent = stackEntries?.find((entry) => entry.instanceId === stackCurrentId);
+  if (!stackStopping && stackCurrent?.status === "ready") setStackQueue(stackQueue.slice(1));
+  const stackLabels = {
+    ready: gt`Signed in`,
+    signIn: gt`Sign-in needed`,
+    unavailable: gt`Unavailable`,
+    disabled: gt`Disabled`,
+    denied: gt`Permission denied`,
+    unsupported: gt`Sign-in unsupported`,
+  };
+
+  const cancelStackSignIn = async () => {
+    if (stackStopping || stackCurrentId === undefined) return;
+    setStackStopping(true);
+    setStackError(null);
+    const failure = await setup.cancelGuidedSignIn(stackCurrentId);
+    setStackStopping(false);
+    if (failure === null) setStackQueue([]);
+    else setStackError(failure);
+  };
+
+  const checkStackStatus = async () => {
+    setStackChecking(true);
+    setStackError(null);
+    const result = await refreshProviders({ environmentId, input: {} });
+    setStackChecking(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setStackError(
+        cause instanceof Error ? cause.message : gt`Could not check agent sign-in status.`,
+      );
+    }
+  };
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
   const bannerSetupStartedRef = useRef(false);
@@ -815,7 +861,83 @@ function AgentsSection({
           ) : null
         }
       />
-      <div className="mt-10 border-t border-border/60">
+      {stackEntries !== null || stackCurrentId !== undefined ? (
+        <div className="mt-6 border-t border-border/60">
+          <WelcomeSection title={gt`Sign in to Agent Stack`}>
+            <p className="text-sm">{gt`Computer: ${{ computer: label }}`}</p>
+            <ul className="my-3 space-y-1 text-sm" aria-live="polite">
+              {stackEntries?.map(({ instanceId, name, status }) => (
+                <li key={instanceId}>
+                  {gt`${{ agent: name }}: ${{ status: stackLabels[status] }}`}
+                </li>
+              ))}
+            </ul>
+            <div className="flex gap-2">
+              {stackCurrentId === undefined ? (
+                <Button
+                  size="sm"
+                  disabled={stackPending.length === 0 || setup.queue.length > 0 || addingProvider}
+                  onClick={() => {
+                    setStackError(null);
+                    setStackQueue(stackPending.map(({ instanceId }) => instanceId));
+                  }}
+                >
+                  <T>Sign in to Agent Stack</T>
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={stackChecking || stackStopping}
+                onClick={() => void checkStackStatus()}
+              >
+                {stackChecking ? gt`Checking status…` : gt`Check status`}
+              </Button>
+            </div>
+            {stackError !== null ? (
+              <p role="alert" className="text-sm text-destructive">
+                {stackError}
+              </p>
+            ) : null}
+            {stackCurrent?.status === "signIn" && stackCurrent.provider !== undefined ? (
+              <SetupAgentRow
+                key={stackCurrent.instanceId}
+                environmentId={environmentId}
+                environmentLabel={label}
+                provider={stackCurrent.provider}
+                settings={settings}
+                phase="signIn"
+                open
+                waiting={false}
+                primary={false}
+                canSetUp={!stackStopping}
+                terminalAvailable={false}
+                platform={serverConfig?.environment.platform.os ?? "unknown"}
+                setup={setup}
+                onOpenTerminal={() => undefined}
+                settingsLink={() => null}
+                onCancel={() => void cancelStackSignIn()}
+                cancelDisabled={stackStopping}
+              />
+            ) : stackCurrentId !== undefined ? (
+              <div className="mt-3 space-y-2">
+                <p role="status" className="text-sm">
+                  <T>The current agent is no longer available for sign-in.</T>
+                </p>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={stackStopping}
+                  onClick={() => void cancelStackSignIn()}
+                >
+                  <T>Cancel Agent Stack sign-in</T>
+                </Button>
+              </div>
+            ) : null}
+          </WelcomeSection>
+        </div>
+      ) : null}
+      <div className="mt-10 border-t border-border/60" inert={stackCurrentId !== undefined}>
         <WelcomeSection title={gt`Agents`}>
           {guided.map((provider) => (
             <SetupAgentRow
