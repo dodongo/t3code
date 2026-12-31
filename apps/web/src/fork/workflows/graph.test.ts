@@ -173,6 +173,14 @@ describe(workflowGraphNodes, () => {
     ]);
   });
 
+  it("preserves a declared model step when its first visit records setup work", () => {
+    const model = {
+      ...definition,
+      graph: { nodes: [{ id: "work", label: "Work", step: "work-*", agent: true }] },
+    };
+    expect(workflowGraphNodes(model, detail([step("work-setup")]))[0]?.agent).toBe(true);
+  });
+
   it("starts at pass one even when the entry is missing or visited late", () => {
     expect(workflowGraphNodes(definition, null).map(({ visits }) => visits)).toEqual([[], [], []]);
     const nodes = workflowGraphNodes(definition, detail([step("work-one"), step("start-one")]));

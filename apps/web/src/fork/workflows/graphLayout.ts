@@ -40,7 +40,8 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
       )
         ? "taken"
         : "unused";
-      return { from, to, delta, route, label: labels.join(" / ") };
+      const both = nodes[to]!.paths.some((path) => path.to === from);
+      return { from, to, delta, route, both, label: labels.join(" / ") };
     });
   });
   const pad = Math.max(wide ? 24 : 6, Math.min(width * 0.13, 6 * Math.max(left.size, right.size)));
@@ -55,14 +56,13 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     const offset = (width - card * row.length - gap * (row.length - 1)) / 2;
     row.forEach((index, col) => boxes.set(index, { x: offset + col * (card + gap), y: 0 }));
   });
-  const vertical = links.map(({ from, to, delta }) => {
+  const vertical = links.map(({ from, to, delta, both }) => {
     if (!delta) return;
     const a = boxes.get(from)!.x;
     const b = boxes.get(to)!.x;
     const down = delta > 0;
     const long = Math.abs(delta) > 1;
     const direction = long ? Math.sign(delta) : Math.sign(b - a);
-    const both = nodes[to]!.paths.some((path) => path.to === from);
     const center = Math.sign(width / 2 - a - card / 2);
     const straight = 0.5 - center * 0.09 + (both ? Math.sign(delta) * 0.2 : 0);
     const start = a + card * (direction ? 0.5 + direction * 0.4 : straight);
@@ -96,7 +96,7 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     for (const index of row) boxes.get(index)!.y = canvasHeight;
     canvasHeight += height + (r === rows.length - 1 ? 8 : 24 + stride * tracks[r]!.length);
   });
-  const paths = links.map(({ from, to, route, label }, index) => {
+  const paths = links.map(({ from, to, route, label, both }, index) => {
     const a = boxes.get(from)!;
     const b = boxes.get(to)!;
     const v = vertical[index];
@@ -110,7 +110,6 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
       d = `M${x - 22} ${a.y}v-32h44v32`;
     } else if (!v) {
       const sign = Math.sign(b.x - a.x);
-      const both = nodes[to]!.paths.some((path) => path.to === from);
       x = (a.x + b.x + card) / 2;
       y = a.y + height / 2 - (both ? sign * 23 : 0);
       maxWidth = Math.max(1, gap - 24);
