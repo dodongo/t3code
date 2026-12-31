@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState, useRef, useLayoutEffect } from "react";
+import type { WorkflowThreadTarget } from "~/components/workflows/WorkflowRunFeed";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
@@ -29,7 +30,7 @@ export function LiveWorkflowGraph({
 }: {
   readonly environmentId: EnvironmentId;
   readonly target: GraphTarget;
-  readonly onOpenThread?: (thread: { threadId: string; environmentId: string | null }) => void;
+  readonly onOpenThread?: (thread: WorkflowThreadTarget) => void;
 }) {
   const navigate = useNavigate();
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -64,12 +65,8 @@ export function LiveWorkflowGraph({
       snapshot={live.data}
       workflow={workflow}
       detail={runId ? detail.data : null}
-      inline={!onOpenThread}
+      onOpenThread={onOpenThread}
       openRun={(step) => {
-        if (onOpenThread && step?.threadId) {
-          onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
-          return;
-        }
         if (!runId) return;
         void navigate({
           to: "/workflows",
@@ -97,15 +94,16 @@ export function WorkflowGraph({
   snapshot,
   workflow,
   detail,
-  inline,
+  onOpenThread,
   openRun,
 }: {
   readonly snapshot: WorkflowRunsSnapshot;
   readonly workflow: string;
   readonly detail: WorkflowRunDetail | null;
-  readonly inline: boolean;
+  readonly onOpenThread?: ((thread: WorkflowThreadTarget) => void) | undefined;
   readonly openRun: (step?: WorkflowStep) => void;
 }) {
+  const inline = !onOpenThread;
   const gt = useGT();
   const run = detail?.run;
   const definition = snapshot.workflows.find(
@@ -327,7 +325,11 @@ export function WorkflowGraph({
             ids={ids}
             nodes={nodes}
             jump={jump}
-            openRun={openRun}
+            openRun={(step) => {
+              if (onOpenThread && step?.threadId) {
+                onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
+              } else openRun(step);
+            }}
           />
         </div>
       )}
