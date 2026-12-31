@@ -621,6 +621,7 @@ export const AntigravityDriver: ProviderDriver<
       }
       return managedMaintenance(state);
     });
+    const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
     const classifyModels = (draft: ServerProviderDraft) =>
       Effect.all([
         currentCatalog,
@@ -647,6 +648,10 @@ export const AntigravityDriver: ProviderDriver<
           return withVersionAdvisory({
             snapshot: {
               ...snapshot,
+              ...(snapshot.usageLimits &&
+                hooks?.antigravityUsageLimits && {
+                  usageLimits: hooks.antigravityUsageLimits(snapshot.usageLimits, listed),
+                }),
               setup: {
                 ...snapshot.setup,
                 canAuthenticate: !stackLoginBlocked && (snapshot.setup?.canAuthenticate ?? true),
@@ -1376,8 +1381,7 @@ export const AntigravityDriver: ProviderDriver<
     );
     const makeSampler =
       configuredStack && auth.authMethod === "gemini-api-key"
-        ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))
-            ?.makeAntigravityPromptSampler
+        ? hooks?.makeAntigravityPromptSampler
         : undefined;
     const makePromptSampler: AntigravityAdapterOptions["makePromptSampler"] = makeSampler?.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
