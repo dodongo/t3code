@@ -2151,18 +2151,21 @@ for (const [kind, name] of [
             cwd,
             args: ["-c", "user.name=Test", "-c", "user.email=test@test.com", ...args],
           });
-        const library = path.join(parent, "library");
-        yield* fileSystem.makeDirectory(library);
-        yield* git(library, ["init"]);
-        yield* git(library, ["commit", "--allow-empty", "-m", "initial"]);
         const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/edge-space");
         const cwd = path.join(parent, name);
         yield* fileSystem.makeDirectory(cwd);
         yield* git(cwd, ["init", `--separate-git-dir=${path.join(parent, `${name.trim()} git `)}`]);
-        yield* git(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", library, "lib"]);
+        const library = path.join(cwd, "lib");
+        yield* git(cwd, ["init", "lib"]);
+        yield* git(library, ["commit", "--allow-empty", "-m", "initial"]);
+        yield* fileSystem.writeFileString(
+          path.join(cwd, ".gitmodules"),
+          '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n',
+        );
+        yield* git(cwd, ["add", "."]);
         yield* git(cwd, ["commit", "-m", "initial"]);
         yield* fileSystem.writeFileString(path.join(cwd, "dirty.txt"), "pending\n");
-        yield* fileSystem.writeFileString(path.join(cwd, "lib", "dirty.txt"), "nested\n");
+        yield* fileSystem.writeFileString(path.join(library, "dirty.txt"), "nested\n");
 
         yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
@@ -2171,7 +2174,7 @@ for (const [kind, name] of [
           "pending\n",
         );
         assert.strictEqual(
-          (yield* git(path.join(cwd, "lib"), ["show", `${checkpointRef}:dirty.txt`])).stdout,
+          (yield* git(library, ["show", `${checkpointRef}:dirty.txt`])).stdout,
           "nested\n",
         );
       }).pipe(Effect.scoped, Effect.provide(layerGitContract)),

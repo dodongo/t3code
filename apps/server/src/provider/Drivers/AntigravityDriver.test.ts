@@ -685,58 +685,80 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  const predictionHooks = ForkHooks.pipe(
+    Effect.provide(ForkHooks.noop),
+    Effect.map((hooks) => ({ ...hooks, makeAntigravityPromptSampler })),
+  );
+
+  const openPredictionSession = Effect.gen(function* () {
+    const hooks = yield* predictionHooks;
+    const h = yield* makeHarness({
+      config: { binaryPath: "/bin/agy-agent-stack", authMethod: "gemini-api-key" },
+      acquireStack: true,
+      environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+    }).pipe(Effect.provideService(ForkHooks, hooks));
+    const threadId = ThreadId.make("prediction-test");
+    const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      cwd: yield* h.fs.makeTempDirectoryScoped(),
+    });
+    const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+    const session = yield* h.instance.orchestrationAdapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-prediction"),
+      modelSelection,
+      runtimePolicy,
+    });
+    const sample = session.samplePrompt;
+    expect(sample).toBeDefined();
+    const providerThread = yield* session.ensureThread({
+      threadId,
+      modelSelection,
+      runtimePolicy,
+    });
+    const turn = makeTurnInput({
+      threadId,
+      providerThread,
+      instanceId: h.instance.instanceId,
+      runtimePolicy,
+      now: yield* DateTime.now,
+      modelSelection: { ...modelSelection, options: [{ id: "thought_level", value: "xhigh" }] },
+    });
+    const messages = [
+      { role: "user", text: "Add an empty cart test" },
+      { role: "assistant", text: "Added it" },
+    ] as const;
+    const request = {
+      history: ["Visible conversation", JSON.stringify(messages)],
+      instruction: PROMPT_SUGGESTION_INSTRUCTION,
+    };
+    const last = () =>
+      h.launches.findLast((launch) => launch.args[0] === "--t3-prompt-suggestion")!;
+    const restarted = {
+      ...request,
+      history: ["Visible conversation", "a", "b", "c", "d", "e"],
+    };
+    return {
+      h,
+      last,
+      modelSelection,
+      request,
+      restarted,
+      sample: sample!,
+      session,
+      threadId,
+      turn,
+    };
+  });
+
   it.effect.skipIf(windowsHost)(
     "resumes one private Agy conversation per thread for low-effort predictions with the selected model",
     () =>
       Effect.gen(function* () {
-        const hooks = {
-          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          makeAntigravityPromptSampler,
-        };
-        const h = yield* makeHarness({
-          config: { binaryPath: "/bin/agy-agent-stack", authMethod: "gemini-api-key" },
-          acquireStack: true,
-          environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
-        }).pipe(Effect.provideService(ForkHooks, hooks));
-        const threadId = ThreadId.make("prediction-test");
-        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          cwd: yield* h.fs.makeTempDirectoryScoped(),
-        });
-        const open = (instance: typeof h.instance) =>
-          instance.orchestrationAdapter.openSession({
-            threadId,
-            providerSessionId: ProviderSessionId.make("provider-session-prediction"),
-            modelSelection: { instanceId: instance.instanceId, model: "gemini-test-low" },
-            runtimePolicy,
-          });
-        const session = yield* open(h.instance);
-        const sample = session.samplePrompt;
-        expect(sample).toBeDefined();
-        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
-        const providerThread = yield* session.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        const turn = makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId: h.instance.instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-          modelSelection: { ...modelSelection, options: [{ id: "thought_level", value: "xhigh" }] },
-        });
-        const messages = [
-          { role: "user", text: "Add an empty cart test" },
-          { role: "assistant", text: "Added it" },
-        ] as const;
-        const request = {
-          history: ["Visible conversation", JSON.stringify(messages)],
-          instruction: PROMPT_SUGGESTION_INSTRUCTION,
-        };
-        yield* sample!({ threadId, runId: turn.runId, modelSelection }, request);
+        const { h, last, modelSelection, request, restarted, sample, session, threadId, turn } =
+          yield* openPredictionSession;
+        yield* sample({ threadId, runId: turn.runId, modelSelection }, request);
         expect(
           h.launches.findLast((launch) => launch.args[0] === "--t3-prompt-suggestion")?.args,
         ).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "low"]);
@@ -749,7 +771,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ...request,
           history: [...request.history, ...Array.from({ length: count }, (_, i) => `run ${i}`)],
         });
-        expect(yield* sample!(turn, longer(1))).toBe("Run the tests");
+        expect(yield* sample(turn, longer(1))).toBe("Run the tests");
         const invocation = h.launches.findLast(
           (launch) => launch.args[0] === "--t3-prompt-suggestion",
         );
@@ -764,15 +786,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(yield* stdin()).toBe(`New visible runs:\nrun 0\n${PROMPT_SUGGESTION_INSTRUCTION}`);
         expect(yield* invocation!.handle.isRunning).toBe(false);
         const cwd = invocation!.cwd!;
-        const last = () =>
-          h.launches.findLast((launch) => launch.args[0] === "--t3-prompt-suggestion")!;
-
         yield* h.fs.writeFileString(`${cwd}/fail`, "");
-        expect(yield* Effect.exit(sample!(turn, longer(2)))).toMatchObject({ _tag: "Failure" });
+        expect(yield* Effect.exit(sample(turn, longer(2)))).toMatchObject({ _tag: "Failure" });
         expect(last().cwd).toBe(cwd);
         expect(yield* h.fs.exists(cwd)).toBe(false);
 
-        yield* sample!(turn, longer(3));
+        yield* sample(turn, longer(3));
         const fresh = last();
         expect(fresh.cwd).not.toBe(cwd);
         expect(fresh.args).toHaveLength(3);
@@ -780,19 +799,24 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           [...longer(3).history, PROMPT_SUGGESTION_INSTRUCTION].join("\n"),
         );
 
-        const restarted = {
-          ...request,
-          history: ["Visible conversation", "a", "b", "c", "d", "e"],
-        };
-        yield* sample!(turn, restarted);
+        yield* sample(turn, restarted);
         expect(last().args).toHaveLength(3);
         expect(yield* h.fs.exists(fresh.cwd!)).toBe(false);
+      }),
+  );
 
+  it.effect.skipIf(windowsHost)(
+    "keeps private Agy predictions separate per thread and follows a model change",
+    () =>
+      Effect.gen(function* () {
+        const { last, modelSelection, restarted, sample, session, turn } =
+          yield* openPredictionSession;
+        yield* sample(turn, restarted);
         const original = last().cwd;
-        yield* sample!({ ...turn, threadId: ThreadId.make("prediction-other") }, restarted);
+        yield* sample({ ...turn, threadId: ThreadId.make("prediction-other") }, restarted);
         expect(last().args).toHaveLength(3);
         expect(last().cwd).not.toBe(original);
-        yield* sample!(turn, { ...restarted, history: [...restarted.history, "f"] });
+        yield* sample(turn, { ...restarted, history: [...restarted.history, "f"] });
         expect(last().args).toHaveLength(4);
         expect(last().cwd).toBe(original);
 
@@ -806,15 +830,31 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runDrain,
         );
-        yield* sample!(turn, { ...restarted, history: [...restarted.history, "f", "g"] });
+        yield* sample(turn, { ...restarted, history: [...restarted.history, "f", "g"] });
         expect(last().args.slice(1)).toEqual(["gemini-test-high", "low"]);
-        const native = yield* makeHarness({ config: { binaryPath: "/bin/agy-agent-stack" } }).pipe(
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)("offers no private Agy predictions without an acquired stack", () =>
+    Effect.gen(function* () {
+      const hooks = yield* predictionHooks;
+      for (const config of [{ binaryPath: "/bin/agy-agent-stack" }, undefined]) {
+        const { fs, instance } = yield* makeHarness(config && { config }).pipe(
           Effect.provideService(ForkHooks, hooks),
         );
-        expect((yield* open(native.instance)).samplePrompt).toBeUndefined();
-        const bare = yield* makeHarness().pipe(Effect.provideService(ForkHooks, hooks));
-        expect((yield* open(bare.instance)).samplePrompt).toBeUndefined();
-      }),
+        const session = yield* instance.orchestrationAdapter.openSession({
+          threadId: ThreadId.make("prediction-test"),
+          providerSessionId: ProviderSessionId.make("provider-session-prediction"),
+          modelSelection: { instanceId: instance.instanceId, model: "gemini-test-low" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: yield* fs.makeTempDirectoryScoped(),
+          }),
+        });
+        expect(session.samplePrompt).toBeUndefined();
+      }
+    }),
   );
 
   it.effect.skipIf(windowsHost)(
