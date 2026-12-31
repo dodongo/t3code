@@ -55,6 +55,7 @@ export function WorkflowGraph({
   const [picked, setPicked] = useState<string | null>(null);
   const pickedIndex = nodes.findIndex((item) => item.id === picked);
   const buttons = useRef(new Map<number, HTMLButtonElement>());
+  const inspector = useRef<HTMLDivElement>(null);
   const active = nodes.findIndex((node) => node.current);
   const selected =
     pickedIndex >= 0
@@ -80,6 +81,9 @@ export function WorkflowGraph({
     setPicked(nodes[index]?.id ?? null);
     const button = buttons.current.get(index);
     button?.focus({ preventScroll: true });
+    const list = button?.closest("ol");
+    if (list && getComputedStyle(list).overflowY === "visible")
+      button?.scrollIntoView({ block: "center" });
   };
   return (
     <section
@@ -156,7 +160,7 @@ export function WorkflowGraph({
         </p>
       ) : (
         <div className="grid min-w-0 grid-cols-1 items-start gap-3 @xl/graph:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <ol className="relative max-h-72 overflow-y-auto overscroll-contain px-1 py-2 @xl/graph:max-h-[32rem]">
+          <ol className="relative px-1 py-2 @xl/graph:max-h-[32rem] @xl/graph:overflow-y-auto @xl/graph:overscroll-contain">
             {nodes.map((item, index) => {
               const status = item.history.at(-1)?.status;
               const Icon = item.current
@@ -215,7 +219,13 @@ export function WorkflowGraph({
                       if (button) buttons.current.set(index, button);
                       else buttons.current.delete(index);
                     }}
-                    onClick={() => setPicked(item.id)}
+                    onClick={(event) => {
+                      setPicked(item.id);
+                      const list = event.currentTarget.closest("ol");
+                      const panel = inspector.current;
+                      if (list && panel && getComputedStyle(list).overflowY === "visible")
+                        panel.scrollIntoView({ block: "start" });
+                    }}
                     aria-pressed={selected === index}
                     aria-current={item.current ? "step" : undefined}
                     className={cn(
@@ -255,22 +265,27 @@ export function WorkflowGraph({
               );
             })}
           </ol>
-          <NodeInspector
-            key={node.id}
-            node={node}
-            ids={ids}
-            nodes={nodes}
-            jump={jump}
-            openRun={
-              !onOpenThread
-                ? openRun
-                : (step) => {
-                    if (onOpenThread && step?.threadId) {
-                      onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
-                    } else openRun?.(step);
-                  }
-            }
-          />
+          <div ref={inspector} className="min-w-0">
+            <NodeInspector
+              key={node.id}
+              node={node}
+              ids={ids}
+              nodes={nodes}
+              jump={jump}
+              openRun={
+                !onOpenThread
+                  ? openRun
+                  : (step) => {
+                      if (onOpenThread && step?.threadId) {
+                        onOpenThread({
+                          threadId: step.threadId,
+                          environmentId: step.environmentId,
+                        });
+                      } else openRun?.(step);
+                    }
+              }
+            />
+          </div>
         </div>
       )}
     </section>

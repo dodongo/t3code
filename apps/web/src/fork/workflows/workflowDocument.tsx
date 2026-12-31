@@ -67,6 +67,8 @@ async function start(container: HTMLElement, uri: string) {
     }
     if (message.method === "ui/notifications/host-context-changed" || message.id === 0) {
       const context = message.params ?? message.result?.hostContext;
+      if (context?.platform) container.dataset.platform = context.platform;
+      if (context?.displayMode) container.dataset.mode = context.displayMode;
       if (context?.theme) document.documentElement.style.colorScheme = context.theme;
       if (context?.displayMode || context?.availableDisplayModes) {
         if (context.displayMode) inline = context.displayMode === "inline";

@@ -18,3 +18,14 @@
 button {
   cursor: pointer;
 }
+@supports (-webkit-touch-callout: none) {
+  @media (orientation: portrait) {
+    html:has(#root[data-platform="mobile"][data-mode="fullscreen"]) {
+      --ios-header: 8rem;
+      scroll-padding-top: var(--ios-header);
+      #root {
+        padding-top: calc(var(--ios-header) + 0.75rem);
+      }
+    }
+  }
+}

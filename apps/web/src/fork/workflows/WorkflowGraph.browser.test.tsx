@@ -147,6 +147,28 @@ it("shows unvisited paths, follows execution and inspects earlier visits without
   expect(screen.getByText("Open agent thread").query()).not.toBeNull();
 });
 
+it("keeps the whole graph in the page on phones and scrolls the list independently beside details", async () => {
+  const ui = (width: number) => (
+    <div style={{ width }}>
+      <WorkflowGraph
+        snapshot={snapshot}
+        workflow="monitor"
+        detail={{
+          ...detail,
+          run: { ...detail.run, version: 2 },
+          steps: Array.from({ length: 9 }, (_, i) => ({ ...step, name: `step-${i}` })),
+        }}
+      />
+    </div>
+  );
+  await using screen = await render(ui(360));
+  const list = screen.getByRole("list").element();
+  expect(list.scrollHeight).toBe(list.clientHeight);
+  expect(list.scrollTop).toBe(0);
+  await screen.rerender(ui(800));
+  expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+});
+
 it("offers expansion only when the host supports it", async () => {
   const onExpand = vi.fn();
   const props = { snapshot, workflow: "monitor", detail };
