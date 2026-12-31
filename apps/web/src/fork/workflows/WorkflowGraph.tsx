@@ -14,10 +14,17 @@ import {
 } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState, useRef, useLayoutEffect } from "react";
+import { flushSync } from "react-dom";
+import { observeResize } from "~/lib/observeResize";
 import type { WorkflowThreadTarget } from "~/components/workflows/WorkflowRunFeed";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/cn";
 import { type GraphNode, workflowGraphNodes } from "./graph";
+
+function usesPageScroll(button: HTMLButtonElement) {
+  const list = button.closest("ol");
+  return list && getComputedStyle(list).overflowY === "visible";
+}
 
 export function WorkflowGraph({
   snapshot,
@@ -26,7 +33,9 @@ export function WorkflowGraph({
   onOpenThread,
   openRun,
   onExpand,
+  standalone,
 }: {
+  readonly standalone?: boolean;
   readonly snapshot: WorkflowRunsSnapshot;
   readonly workflow: string;
   readonly detail: WorkflowRunDetail | null;
@@ -72,18 +81,19 @@ export function WorkflowGraph({
     const button = buttons.current.get(selected);
     const list = button?.closest("ol");
     if (!list || !button) return;
-    const { top, bottom } = button.getBoundingClientRect();
-    const bounds = list.getBoundingClientRect();
-    if (top < bounds.top || bottom > bounds.bottom)
-      list.scrollTop += top - bounds.top - list.clientHeight / 3;
+    return observeResize(list, () => {
+      if (list.scrollHeight <= list.clientHeight) return;
+      const { top, bottom } = button.getBoundingClientRect();
+      const bounds = list.getBoundingClientRect();
+      if (top < bounds.top || bottom > bounds.bottom)
+        list.scrollTop += top - bounds.top - list.clientHeight / 3;
+    });
   }, [buttons, selected]);
   const jump = (index: number) => {
     setPicked(nodes[index]?.id ?? null);
     const button = buttons.current.get(index);
     button?.focus({ preventScroll: true });
-    const list = button?.closest("ol");
-    if (list && getComputedStyle(list).overflowY === "visible")
-      button?.scrollIntoView({ block: "center" });
+    if (button && usesPageScroll(button)) button.scrollIntoView({ block: "center" });
   };
   return (
     <section
@@ -160,7 +170,14 @@ export function WorkflowGraph({
         </p>
       ) : (
         <div className="grid min-w-0 grid-cols-1 items-start gap-3 @xl/graph:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <ol className="relative px-1 py-2 @xl/graph:max-h-[32rem] @xl/graph:overflow-y-auto @xl/graph:overscroll-contain">
+          <ol
+            className={cn(
+              "relative px-1 py-2 @xl/graph:max-h-[32rem]",
+              standalone
+                ? "@xl/graph:overflow-y-auto @xl/graph:overscroll-contain"
+                : "max-h-72 overflow-y-auto overscroll-contain",
+            )}
+          >
             {nodes.map((item, index) => {
               const status = item.history.at(-1)?.status;
               const Icon = item.current
@@ -220,11 +237,10 @@ export function WorkflowGraph({
                       else buttons.current.delete(index);
                     }}
                     onClick={(event) => {
-                      setPicked(item.id);
-                      const list = event.currentTarget.closest("ol");
-                      const panel = inspector.current;
-                      if (list && panel && getComputedStyle(list).overflowY === "visible")
-                        panel.scrollIntoView({ block: "start" });
+                      if (usesPageScroll(event.currentTarget)) {
+                        flushSync(() => setPicked(item.id));
+                        inspector.current?.scrollIntoView({ block: "start" });
+                      } else setPicked(item.id);
                     }}
                     aria-pressed={selected === index}
                     aria-current={item.current ? "step" : undefined}

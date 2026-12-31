@@ -151,6 +151,7 @@ it("keeps the whole graph in the page on phones and scrolls the list independent
   const ui = (width: number) => (
     <div style={{ width }}>
       <WorkflowGraph
+        standalone
         snapshot={snapshot}
         workflow="monitor"
         detail={{
@@ -167,6 +168,36 @@ it("keeps the whole graph in the page on phones and scrolls the list independent
   expect(list.scrollTop).toBe(0);
   await screen.rerender(ui(800));
   expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+  await expect.poll(() => list.scrollTop, { timeout: 1000 }).toBeGreaterThan(0);
+});
+
+it("reveals newly selected details and jumps back to the current node on phones", async () => {
+  await using screen = await render(
+    <div style={{ width: 360, height: 300, overflowY: "auto" }}>
+      <WorkflowGraph
+        standalone
+        snapshot={snapshot}
+        workflow="monitor"
+        detail={{
+          ...detail,
+          steps: [
+            { ...step, detail: "long detail ".repeat(120) },
+            { ...step, name: "agent", status: "running", endedAt: null },
+          ],
+        }}
+      />
+    </div>,
+  );
+  const viewport = screen.getByRole("region").element().parentElement;
+  if (!viewport) throw new Error("Missing graph viewport");
+  const top = viewport.getBoundingClientRect().top;
+  await screen.getByRole("button", { name: /^1 Check/ }).click();
+  const heading = screen.getByRole("heading", { name: "Check" }).element();
+  expect(heading.getBoundingClientRect().top - top).toBeLessThan(30);
+  await screen.getByRole("button", { name: "Current: Reply" }).click();
+  const current = screen.getByRole("button", { name: /^2 Reply/ }).element();
+  expect(current.getBoundingClientRect().top).toBeGreaterThanOrEqual(top);
+  expect(current.getBoundingClientRect().bottom).toBeLessThanOrEqual(top + viewport.clientHeight);
 });
 
 it("offers expansion only when the host supports it", async () => {

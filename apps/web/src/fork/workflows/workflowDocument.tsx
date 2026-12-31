@@ -30,6 +30,7 @@ async function start(container: HTMLElement, uri: string) {
           <WorkflowGraph
             key={graph.detail?.run.runId ?? graph.workflow}
             {...graph}
+            standalone
             onExpand={inline && supportsFullscreen ? expand : undefined}
           />
         )}
