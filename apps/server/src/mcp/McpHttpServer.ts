@@ -1984,6 +1984,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 export const layerThreadProjectMove = forkTools.threadProjectMove;
 
 export const layerForkTools = Layer.mergeAll(
+  forkTools.workflowVisualization,
   forkTools.reviewApprovals,
   forkTools.threadPrune,
   forkTools.taskTime,
