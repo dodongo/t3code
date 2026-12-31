@@ -26,7 +26,8 @@ const gateIdleLimitMs = 30_000;
 /** Longer than the server tests' 120 s timeout, so that timeout names the test that hangs. */
 const realIdleLimitMs = 150_000;
 const testFile = /\.test\.[cm]?[jt]sx?$/;
-const browserTestFile = /\.browser\.test\.[cm]?[jt]sx?$/;
+/** The files apps/web/vite.config.ts runs in Chromium. */
+const browserTestFile = /^apps\/web\/src\/.*\.browser\.test\.tsx?$/;
 const contractTestFile = /\.contract\.test\.[cm]?[jt]sx?$/;
 const sourceExtension = /\.[cm]?[jt]sx?$/;
 
@@ -94,7 +95,7 @@ export function sharedForkTests(diff: string, read: (file: string) => string) {
         const first = lineAt(factory.start);
         const last = lineAt(callee.end);
         if (!added.has(first) && !Array.from(added).some((n) => n > first && n <= last)) return;
-        if (!file.includes(".browser.")) {
+        if (!browserTestFile.test(file)) {
           locations.push(`${file}:${last}`);
           return;
         }

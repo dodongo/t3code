@@ -47,16 +47,24 @@ it("selects fork registrations inside shared files, not neighboring upstream tes
     "+++ b/McpHttpServer.test.ts",
     "@@ -1,0 +2,6 @@",
     "@@ -2,0 +9,4 @@",
-    "+++ b/Chat.browser.test.tsx",
+    "+++ b/apps/web/src/Chat.browser.test.tsx",
     "@@ -0,0 +3 @@",
+    "+++ b/apps/web/src/parser.browser.unit.test.ts",
+    "@@ -0,0 +2 @@",
+    "+++ b/apps/mobile/src/stream.browser.test.ts",
+    "@@ -0,0 +2 @@",
     "+++ b/tool.contract.test.ts",
     "@@ -1,0 +2 @@",
   ].join("\n");
   assert.deepEqual(
     sharedForkTests(diff, () => source),
     {
-      locations: [2, 5, 9, 12].map((line) => `McpHttpServer.test.ts:${line}`),
-      browserFiles: ["Chat.browser.test.tsx"],
+      locations: [
+        ...[2, 5, 9, 12].map((line) => `McpHttpServer.test.ts:${line}`),
+        "apps/web/src/parser.browser.unit.test.ts:2",
+        "apps/mobile/src/stream.browser.test.ts:2",
+      ],
+      browserFiles: ["apps/web/src/Chat.browser.test.tsx"],
       browserPatterns: ["replays .*"],
     },
   );
