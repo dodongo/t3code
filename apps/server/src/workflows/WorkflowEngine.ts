@@ -1130,6 +1130,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               name,
               version: found[0].version,
               triggers: found[0].triggers.map(triggerText),
+              ...(found[0].graph === undefined ? {} : { graph: found[0].graph }),
               ...(Object.keys(found[0].asks).length === 0
                 ? {}
                 : {

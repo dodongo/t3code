@@ -1,7 +1,10 @@
 import * as Schema from "effect/Schema";
 
+import { WorkflowGraph } from "./fork/workflowGraph.ts";
 import { IssueRef } from "./issue.ts";
 import { PullRequestRef } from "./pullRequest.ts";
+
+export { WorkflowGraph };
 
 export const WorkflowRunStatus = Schema.Literals([
   "running",
@@ -128,6 +131,7 @@ export type WorkflowHook = typeof WorkflowHook.Type;
 /** What a client shows of workflows: recent runs, newest first, and the questions still open. */
 /** A workflow this server has registered, at its newest version, and what starts it. */
 export const WorkflowSummary = Schema.Struct({
+  graph: Schema.optionalKey(WorkflowGraph),
   name: Schema.String,
   version: Schema.Number,
   /** In words: "every 1h", "daily at 09:00", "webhook issues". Empty when only started by hand. */
