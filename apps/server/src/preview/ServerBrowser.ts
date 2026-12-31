@@ -335,6 +335,11 @@ export class ServerBrowser extends Context.Service<
       readonly maxWidth: number;
       readonly maxHeight: number;
       readonly quality: number;
+      readonly motion?: {
+        readonly scale: number;
+        readonly quality: number;
+        readonly intervalMs: number;
+      };
       readonly canOperate: boolean;
       readonly paused?: boolean;
     }) => Effect.Effect<
@@ -4106,13 +4111,14 @@ const make = Effect.gen(function* () {
     // Chromium may drop the final frame during a burst; send a still when it settles.
     let framesInFlight = 0;
     let nextAckAt = 0;
+    let motion = false;
+    const interval = tab.closeChrome ? 16 : SCREENCAST_ACK_INTERVAL_MS;
     const ackTurn = () => {
       const ackAt = Math.max(Date.now(), nextAckAt);
-      nextAckAt = ackAt + (tab.closeChrome ? 16 : SCREENCAST_ACK_INTERVAL_MS);
+      nextAckAt = ackAt + (motion && input.motion ? input.motion.intervalMs : interval);
       return sleepUntil(ackAt);
     };
     let mayHaveDropped = false;
-    let motion = false;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
     let lastFrame: SentFrame | null = null;
@@ -4141,7 +4147,10 @@ const make = Effect.gen(function* () {
         await session
           .send("Page.startScreencast", {
             format: "jpeg",
-            quality: screencastScale < 1 ? Math.min(quality, SCREENCAST_MOTION_QUALITY) : quality,
+            quality:
+              screencastScale < 1
+                ? Math.min(quality, input.motion?.quality ?? SCREENCAST_MOTION_QUALITY)
+                : quality,
             maxWidth: Math.max(1, Math.round(maxWidth * screencastScale)),
             maxHeight: Math.max(1, Math.round(maxHeight * screencastScale)),
           })
@@ -4397,7 +4406,7 @@ const make = Effect.gen(function* () {
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
       if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
-        void startScreencast(0.5);
+        void startScreencast(input.motion?.scale ?? 0.5);
       } else if (
         motion &&
         recentFrames.length <= 2 &&

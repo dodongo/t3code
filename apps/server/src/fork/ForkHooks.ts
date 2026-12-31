@@ -67,6 +67,7 @@ interface ForkHooksShape {
   >;
   readonly promptWorkflows?: typeof import("./promptWorkflows.ts").makePromptWorkflows;
   readonly allowMcpTool?: (name: string) => boolean;
+  readonly browserPreview?: typeof import("./browserPreview.ts").browserPreview;
   readonly makeBrowserAutomation?: typeof makeBrowserAutomation;
   readonly openExternalMcpTools?: typeof openExternalMcpTools;
   readonly profileFallback?: typeof makeProfileFallback;

@@ -14,6 +14,7 @@ import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.
 import { ServerSettingsService } from "../serverSettings.ts";
 import { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
+import { browserPreview } from "./browserPreview.ts";
 import { makeBrowserAutomation } from "./mcp/BrowserAutomation.ts";
 import { openExternalMcpTools } from "./mcp/ExternalMcpToolProvider.ts";
 import { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
@@ -69,6 +70,7 @@ const makeLayer = (
         ...(automationSnooze && { automationSnooze }),
         promptWorkflows: yield* Effect.cached(makePromptWorkflows),
         openExternalMcpTools,
+        browserPreview,
         makeBrowserAutomation,
         allowMcpTool,
         stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),

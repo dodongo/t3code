@@ -1391,13 +1391,25 @@ it.effect("caps oversized viewer stills to the viewer's negotiated bounds withou
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect(
-  "downscales sustained non-scroll high-FPS motion and restores crisp quality on settle",
-  () =>
+it.effect.each([
+  { motion: undefined, width: 640, height: 400, quality: 50, interval: 33 },
+  {
+    motion: { scale: 0.8, quality: 60, intervalMs: 80 },
+    width: 1024,
+    height: 640,
+    quality: 60,
+    interval: 80,
+  },
+])(
+  "paces and downscales sustained motion and restores crisp quality on settle (%s)",
+  ({ motion, width, height, quality, interval }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const { browser, tabId } = yield* ready;
-        const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(tabId, false),
+          ...(motion && { motion }),
+        });
         const session = contexts[0]!.sessions.at(-1)!;
         yield* Stream.fromQueue(viewer.output).pipe(
           Stream.filter((item) => item._tag === "frame"),
@@ -1407,14 +1419,22 @@ it.effect(
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
-        for (const sessionId of [1, 2, 3, 4]) {
+        for (const sessionId of [1, 2, 3, 4, 5]) {
           session.emit("Page.screencastFrame", {
             data: Buffer.from(`anim-${sessionId}`).toString("base64"),
             sessionId,
             metadata: {},
           });
+          const frame = (yield* Queue.takeAll(viewer.output)).find((item) => item._tag === "frame");
+          if (!frame) throw new Error("missing frame");
+          yield* Effect.forkScoped(frame.ack);
           yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
         }
+        const acks = () =>
+          session.send.mock.calls.filter(([method]) => method === "Page.screencastFrameAck").length;
+        expect(acks()).toBe(interval === 33 ? 5 : 4);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(interval - 33));
+        expect(acks()).toBe(5);
 
         const screencastCalls = () =>
           session.send.mock.calls
@@ -1422,9 +1442,9 @@ it.effect(
             .map(([, params]) => params);
         expect(screencastCalls()).toContainEqual({
           format: "jpeg",
-          quality: 50,
-          maxWidth: 640,
-          maxHeight: 400,
+          quality,
+          maxWidth: width,
+          maxHeight: height,
         });
 
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));

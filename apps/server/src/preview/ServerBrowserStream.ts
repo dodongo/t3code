@@ -21,6 +21,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -103,6 +104,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   const params = url.value.searchParams;
   const canOperate =
     session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+  const profile = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.browserPreview?.(
+    request.headers["user-agent"],
+  );
   const paused = params.get("paused") === "true";
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
@@ -119,7 +123,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           canOperate,
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
-          quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
+          quality: intParam(params, "quality", profile?.quality ?? DEFAULT_QUALITY, 100),
+          ...(profile && { motion: profile.motion }),
           ...(paused ? { paused: true } : {}),
         })
         .pipe(

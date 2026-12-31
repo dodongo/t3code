@@ -29,6 +29,8 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { browserPreview } from "../fork/browserPreview.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -107,11 +109,33 @@ const mutations = [
 ];
 
 it.effect.each([
-  { hasOperateScope: false, interactive: true },
-  { hasOperateScope: true, interactive: true },
-  { hasOperateScope: true, interactive: false },
-])("streams frames and acks while gating page mutations (%s)", ({ hasOperateScope, interactive }) =>
+  {
+    hasOperateScope: false,
+    interactive: true,
+    userAgent: "Mozilla/5.0 (Macintosh)",
+    quality: "",
+    mobile: false,
+    expectedQuality: 70,
+  },
+  {
+    hasOperateScope: true,
+    interactive: true,
+    userAgent: "Mozilla/5.0 (iPhone) Mobile/15E148",
+    quality: "",
+    mobile: true,
+    expectedQuality: 78,
+  },
+  {
+    hasOperateScope: true,
+    interactive: false,
+    userAgent: "Mozilla/5.0 (Linux; Android 15)",
+    quality: "&quality=42",
+    mobile: true,
+    expectedQuality: 42,
+  },
+])("streams frames and acks while gating page mutations (%s)", (client) =>
   Effect.gen(function* () {
+    const { hasOperateScope, interactive, userAgent, quality, mobile, expectedQuality } = client;
     const canOperate = hasOperateScope && interactive;
     const scopes = hasOperateScope
       ? [AuthOrchestrationReadScope, AuthPreviewOperateScope]
@@ -150,6 +174,12 @@ it.effect.each([
         routeLayer.pipe(
           Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
           Layer.provide(platformLayer),
+          Layer.provide(
+            Layer.effect(
+              ForkHooks,
+              Effect.map(ForkHooks, (hooks) => ({ ...hooks, browserPreview })),
+            ).pipe(Layer.provide(ForkHooks.noop)),
+          ),
         ),
         { disableListenLog: true },
       ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(makeRealAuthLayer())),
@@ -161,7 +191,12 @@ it.effect.each([
     const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}${interactive ? "" : "&interactive=false"}`;
     const received = Promise.withResolvers<void>();
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => new WebSocket(`${origin}${resource}`)),
+      Effect.sync(
+        () =>
+          new WebSocket(`${origin}${resource}${quality}`, {
+            headers: { "user-agent": userAgent },
+          }),
+      ),
       (socket) => Effect.sync(() => socket.close()),
     );
     socket.binaryType = "arraybuffer";
@@ -198,7 +233,8 @@ it.effect.each([
         tabId: "tab",
         maxWidth: 1280,
         maxHeight: 800,
-        quality: 70,
+        quality: expectedQuality,
+        ...(mobile && { motion: { scale: 0.8, quality: 60, intervalMs: 80 } }),
         canOperate,
       },
     ]);
