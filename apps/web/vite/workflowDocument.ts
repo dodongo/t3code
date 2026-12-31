@@ -1,3 +1,4 @@
+import react from "@vitejs/plugin-react";
 import { build, type Plugin } from "vite-plus";
 import { tailwindPlugins } from "./tailwind";
 
@@ -10,7 +11,7 @@ export function workflowDocument(): Plugin {
         configFile: false,
         publicDir: false,
         resolve: { tsconfigPaths: true },
-        plugins: tailwindPlugins(false),
+        plugins: [...tailwindPlugins(false), react({ compiler: true })],
         define: { "process.env.NODE_ENV": JSON.stringify("production") },
         build: {
           write: false,

@@ -215,6 +215,32 @@ it("reveals newly selected details and jumps back to the current node on phones"
   expect(current.getBoundingClientRect().bottom).toBeLessThanOrEqual(top + viewport.clientHeight);
 });
 
+it("dismisses narrow step details before switching to an agent thread", async () => {
+  const onOpenThread = vi.fn();
+  await using screen = await render(
+    <div style={{ width: 360 }}>
+      <WorkflowGraph
+        workflow="monitor"
+        snapshot={snapshot}
+        detail={{
+          ...detail,
+          steps: [
+            { ...step, name: "agent", kind: "agent", threadId: "new", environmentId: "peer" },
+          ],
+        }}
+        onOpenThread={onOpenThread}
+      />
+    </div>,
+  );
+  await screen
+    .getByRole("list")
+    .getByRole("button", { name: /^2 Reply/ })
+    .click();
+  await screen.getByText("Open agent thread").click();
+  expect(onOpenThread).toHaveBeenCalledWith({ threadId: "new", environmentId: "peer" });
+  expect(screen.getByRole("dialog").query()).toBeNull();
+});
+
 it("keeps the live path highlighted while inspecting another step and its earlier visits", async () => {
   const ui = (width: number) => (
     <div style={{ width }}>
@@ -251,7 +277,14 @@ it("keeps the live path highlighted while inspecting another step and its earlie
   ).toBe("step");
   expect(screen.getByText("2s", { exact: true }).query()).not.toBeNull();
   expect(screen.getByText("Refresh").element().closest("button")?.textContent).toContain("Pass 1");
-  expect(screen.container.querySelector('path[data-route="earlier"]')).not.toBeNull();
+  const earlier = screen.getByText("Earlier passes").element().querySelector("span");
+  expect(earlier).not.toBeNull();
+  expect(
+    Array.from(
+      screen.container.querySelectorAll("path[stroke]"),
+      (path) => getComputedStyle(path).stroke,
+    ),
+  ).toContain(getComputedStyle(earlier!).borderTopColor);
   await screen.getByRole("button", { name: "Current: Check" }).click();
   expect(screen.getByRole("heading", { name: "Check" }).query()).not.toBeNull();
   await screen.getByRole("button", { name: "Close details" }).click();

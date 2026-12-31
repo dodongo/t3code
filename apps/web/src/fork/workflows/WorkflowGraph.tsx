@@ -24,6 +24,18 @@ import { cn } from "~/lib/cn";
 import { type GraphNode, workflowGraphNodes } from "./graph";
 
 const colors = { latest: "#388fff", earlier: "#299e9b", unused: "#808690" };
+function revealSelection(item: HTMLLIElement | null) {
+  const list = item?.parentElement;
+  if (!item || !list) return;
+  return observeResize(list, () => {
+    if (list.scrollHeight <= list.clientHeight) return;
+    const { top, bottom } = item.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (top < bounds.top || bottom > bounds.bottom)
+      list.scrollTop += top - bounds.top - list.clientHeight / 3;
+  });
+}
+
 function showSheet(dialog: HTMLDialogElement | null) {
   if (!dialog) return;
   dialog.showModal();
@@ -96,17 +108,6 @@ export function WorkflowGraph({
       stop();
     };
   };
-  const reveal = (list: HTMLOListElement | null) => {
-    if (!list) return;
-    return observeResize(list, () => {
-      const button = buttons.current.get(selected);
-      if (!button || list.scrollHeight <= list.clientHeight) return;
-      const { top, bottom } = button.getBoundingClientRect();
-      const bounds = list.getBoundingClientRect();
-      if (top < bounds.top || bottom > bounds.bottom)
-        list.scrollTop += top - bounds.top - list.clientHeight / 3;
-    });
-  };
   const jump = (index: number) => {
     setPicked(nodes[index]?.id ?? null);
     setClosed(false);
@@ -123,12 +124,14 @@ export function WorkflowGraph({
         buttons.current.get(selected)?.focus({ preventScroll: true });
       }}
       openThread={
-        onOpenThread
+        onOpenThread || openRun
           ? (step) => {
-              if (step.threadId)
+              if (!wide) setClosed(true);
+              if (onOpenThread && step.threadId)
                 onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
+              else openRun?.(step);
             }
-          : openRun
+          : undefined
       }
     />
   );
@@ -202,7 +205,7 @@ export function WorkflowGraph({
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-5 border-t border-dashed border-current" />
-              <T>Not taken</T>
+              <T>Not recorded</T>
             </span>
           </>
         )}
@@ -238,7 +241,6 @@ export function WorkflowGraph({
       ) : (
         <div className="flex min-w-0 items-start gap-4">
           <ol
-            ref={reveal}
             className={cn(
               "relative min-w-0 flex-1 rounded-xl [background-image:radial-gradient(color-mix(in_srgb,currentColor_10%,transparent)_1px,transparent_1px)] [background-size:18px_18px]",
               (wide || !standalone) &&
@@ -260,6 +262,7 @@ export function WorkflowGraph({
               return (
                 <li
                   key={item.id}
+                  ref={index === selected ? revealSelection : undefined}
                   style={{ position: "absolute", left: box.x, top: box.y, width: card, height }}
                 >
                   {index === 0 && (
@@ -297,7 +300,6 @@ export function WorkflowGraph({
                               key={`${from}-${to}`}
                               d={d}
                               fill="none"
-                              data-route={route}
                               stroke={colors[route]}
                               strokeWidth={route === "latest" ? 3 : 1.7}
                               strokeDasharray={route === "unused" ? "4 4" : undefined}
@@ -570,7 +572,9 @@ function NodeInspector({
                         color: passes.at(-1) === node.latestPass ? colors.latest : colors.earlier,
                       }}
                     >
-                      {passes.map((pass) => gt`Pass ${{ pass }}`).join(", ")}
+                      {passes.length <= 3
+                        ? passes.map((pass) => gt`Pass ${{ pass }}`).join(", ")
+                        : gt`${{ count: passes.length }} passes · Last: ${{ pass: passes.at(-1) }}`}
                     </span>
                   )}
                 </span>

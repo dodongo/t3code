@@ -145,6 +145,26 @@ describe(workflowGraphNodes, () => {
     ]);
   });
 
+  it("highlights only unambiguous paths through unrecorded routes and completed exits", () => {
+    const nodes = [
+      { id: "start", label: "Start", step: "start", next: [{ to: "route" }] },
+      { id: "route", label: "Route", next: [{ to: "work" }, { to: "other" }] },
+      { id: "other", label: "Other", step: "other" },
+      { id: "work", label: "Work", step: "work", next: [{ to: "done" }] },
+      { id: "done", label: "Done" },
+    ];
+    const run = detail([step("start"), step("work")], later);
+    const paths = (status: "completed" | "stopped") =>
+      workflowGraphNodes(
+        { ...definition, graph: { nodes } },
+        { ...run, run: { ...run.run, status } },
+      ).flatMap((node) => node.paths.map((path) => path.passes));
+    expect(paths("completed")).toEqual([[1], [1], [], [1]]);
+    expect(paths("stopped")).toEqual([[1], [1], [], []]);
+    nodes[1]!.next!.push({ to: "route" });
+    expect(paths("completed")).toEqual([[], [], [], [], [1]]);
+  });
+
   it("starts at pass one even when the entry is missing or visited late", () => {
     expect(workflowGraphNodes(definition, null).map(({ latestPass }) => latestPass)).toEqual([
       1, 1, 1,

@@ -81,7 +81,10 @@ async function start(container: HTMLElement, uri: string) {
       const context = message.params ?? message.result?.hostContext;
       if (context?.platform) container.dataset.platform = context.platform;
       if (context?.displayMode) container.dataset.mode = context.displayMode;
-      if (context?.theme) document.documentElement.style.colorScheme = context.theme;
+      if (context?.theme) {
+        document.documentElement.style.colorScheme = context.theme;
+        container.dataset.theme = context.theme;
+      }
       if (context?.displayMode || context?.availableDisplayModes) {
         if (context.displayMode) inline = context.displayMode === "inline";
         if (context.availableDisplayModes)

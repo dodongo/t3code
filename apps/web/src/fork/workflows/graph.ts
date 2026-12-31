@@ -52,6 +52,38 @@ export function workflowGraphNodes(
   const prefixes = nodes
     .filter((node) => node.step?.endsWith("*"))
     .sort((a, b) => (b.step?.length ?? 0) - (a.step?.length ?? 0));
+  const routes = new Map<number, number[]>();
+  nodes.forEach((node, index) => {
+    if (node.step) return;
+    for (const { to } of node.paths) {
+      const sources = routes.get(to) ?? [];
+      sources.push(index);
+      routes.set(to, sources);
+    }
+  });
+  const recordPath = (source: GraphNode, destination: number | undefined, pass: number) => {
+    const reachable = new Set(destination === undefined ? [] : [destination]);
+    for (const index of reachable) {
+      for (const route of routes.get(index) ?? []) reachable.add(route);
+    }
+    let cursor = source;
+    const chain: GraphNode["paths"] = [];
+    while (cursor.paths.length) {
+      const options =
+        destination === undefined
+          ? cursor.paths
+          : cursor.paths.filter(({ to }) => reachable.has(to));
+      const edge = options[0];
+      if (!edge || options.length !== 1 || chain.length >= declared.length) return;
+      chain.push(edge);
+      if (edge.to === destination) break;
+      cursor = nodes[edge.to]!;
+      if (cursor.step) return;
+    }
+    for (const edge of chain) {
+      if (edge.passes.at(-1) !== pass) edge.passes.push(pass);
+    }
+  };
   const entry = nodes[0];
   let pass = 1;
   let previous: { node: GraphNode; endedAt: string | null } | undefined;
@@ -61,10 +93,7 @@ export function workflowGraphNodes(
       prefixes.find((node) => step.name.startsWith(node.step?.slice(0, -1) ?? ""));
     if (match) {
       if (previous && previous.endedAt !== null && previous.endedAt <= step.startedAt) {
-        const destination = nodes.indexOf(match);
-        const paths = previous.node.paths.filter(({ to }) => to === destination);
-        const path = paths.length === 1 ? paths[0] : undefined;
-        if (path && path.passes.at(-1) !== pass) path.passes.push(pass);
+        recordPath(previous.node, nodes.indexOf(match), pass);
       }
       if (match === entry && match.history.length > 0) pass += 1;
       match.history.push(step);
@@ -82,6 +111,9 @@ export function workflowGraphNodes(
         current: false,
       });
     }
+  }
+  if (previous && detail?.run.status === "completed" && steps.at(-1)?.status === "completed") {
+    recordPath(previous.node, undefined, pass);
   }
   return nodes.map((node) => ({
     ...node,

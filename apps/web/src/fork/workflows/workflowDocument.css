@@ -3,15 +3,21 @@
 @theme {
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: calc(1 / 0.6875);
-  --color-success: light-dark(#067e79, #42c5bf);
+  --color-success: #067e79;
   --color-background: Canvas;
   --color-foreground: CanvasText;
   --color-muted: color-mix(in srgb, CanvasText 8%, Canvas);
   --color-muted-foreground: color-mix(in srgb, CanvasText 72%, Canvas);
   --color-border: color-mix(in srgb, CanvasText 20%, Canvas);
-  --color-info: light-dark(#2563eb, #60a5fa);
-  --color-info-foreground: light-dark(#1d4ed8, #93c5fd);
-  --color-destructive: light-dark(#b91c1c, #fca5a5);
+  --color-info: #2563eb;
+  --color-info-foreground: #1d4ed8;
+  --color-destructive: #b91c1c;
+}
+#root[data-theme="dark"] {
+  --color-success: #42c5bf;
+  --color-info: #60a5fa;
+  --color-info-foreground: #93c5fd;
+  --color-destructive: #fca5a5;
 }
 #root {
   padding: 0.75rem;
