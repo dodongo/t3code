@@ -14,7 +14,10 @@ import * as TaskTime from "./taskTime.ts";
 import * as ThreadProjectMove from "./threadProjectMove.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 
+import * as WorkflowVisualization from "./workflowVisualization.ts";
+
 export const registrations = (register: typeof toolkitRegistration) => ({
+  workflowVisualization: register(WorkflowVisualization.toolkit, WorkflowVisualization.handlers),
   previewBrowser: register(PreviewBrowser.toolkit, PreviewBrowser.handlers),
   previewFill: register(PreviewFillToolkit, layerFill).pipe(
     Layer.provide(OrchestratorMcpService.layer),

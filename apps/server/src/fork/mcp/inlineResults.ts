@@ -13,7 +13,15 @@ import { ForkHooks } from "../ForkHooks.ts";
 
 export type InlineOutput =
   | { readonly htmlRender: HtmlRenderReference }
-  | { readonly sentMessage: string };
+  | { readonly sentMessage: string }
+  | {
+      readonly t3McpApp: {
+        readonly server: "t3-workflow";
+        readonly tool: "visualize";
+        readonly attachmentId: "builtin:workflow-graph";
+        readonly resourceUri: string;
+      };
+    };
 
 export const layerInlineResults = Layer.effect(
   ForkHooks,
@@ -33,6 +41,7 @@ export const layerInlineResults = Layer.effect(
         const now = yield* DateTime.now;
         const id = yield* ids.allocate.event({ threadId });
         const html = "htmlRender" in output;
+        const workflow = "t3McpApp" in output;
         const written = yield* sink.write({
           onlyIf: projections.getThreadShell(threadId).pipe(
             Effect.map(
@@ -63,12 +72,12 @@ export const layerInlineResults = Layer.effect(
                 parentItemId: null,
                 ordinal: 0,
                 status: "completed",
-                title: html ? output.htmlRender.title : "Sent a message",
+                title: html ? output.htmlRender.title : workflow ? "Workflow graph" : "Sent a message",
                 startedAt: now,
                 completedAt: now,
                 updatedAt: now,
                 type: "dynamic_tool",
-                toolName: html ? HTML_RENDER_TOOL_NAME : SEND_TO_USER_TOOL_NAME,
+                toolName: html ? HTML_RENDER_TOOL_NAME : workflow ? "t3-workflow.visualize" : SEND_TO_USER_TOOL_NAME,
                 input: {},
                 output,
               },
