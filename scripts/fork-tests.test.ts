@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   forkTestFiles,
+  gateSelections,
   sharedForkTests,
   onlyPattern,
   readSlowTests,
@@ -59,6 +60,29 @@ it("selects fork registrations inside shared files, not neighboring upstream tes
       browserPatterns: ["replays .*"],
     },
   );
+});
+
+describe("gateSelections", () => {
+  const files = ["apps/server/src/a.test.ts", "apps/web/src/b.browser.test.tsx"];
+  const shared = {
+    locations: ["apps/server/src/c.test.ts:4"],
+    browserFiles: ["apps/web/src/d.browser.test.tsx"],
+    browserPatterns: ["opens", "closes"],
+  };
+
+  it("runs no browser test before a push", () => {
+    assert.deepEqual(gateSelections(false, files, shared), [
+      ["--tagsFilter=!real", "apps/server/src/a.test.ts", "apps/server/src/c.test.ts:4"],
+    ]);
+  });
+
+  it("runs every browser test after landing, whatever its tags", () => {
+    assert.deepEqual(gateSelections(true, files, shared), [
+      ["--tagsFilter=real", "apps/server/src/a.test.ts", "apps/server/src/c.test.ts:4"],
+      ["apps/web/src/b.browser.test.tsx"],
+      ["apps/web/src/d.browser.test.tsx", "-t", "opens|closes"],
+    ]);
+  });
 });
 
 describe("forkTestFiles", () => {

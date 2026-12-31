@@ -6,7 +6,7 @@
 // package.json's engines and stops a run that goes idle.
 //
 //   node scripts/fork-tests.ts          the fork's own tests, as pre-push runs them
-//   node scripts/fork-tests.ts --real   the fork's tests tagged "real", which pre-push skips
+//   node scripts/fork-tests.ts --real   the fork's browser tests and tests tagged "real", which pre-push skips
 //   node scripts/fork-tests.ts --sync   also upstream's quick tests for fork-changed files
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -18,12 +18,15 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 
 /** Wall-clock budget for the whole run. A slower run fails the push. */
 export const gateBudgetMs = 60_000;
-/** Budget for the tests tagged "real", which run after landing. */
+/** Budget for the browser tests and the tests tagged "real", which run after landing. */
 export const realBudgetMs = 300_000;
 /** Per-test limit, stretched only while the machine is overloaded. */
 export const gateTestLimitMs = 2_000;
 const gateIdleLimitMs = 30_000;
+/** Longer than the server tests' 120 s timeout, so that timeout names the test that hangs. */
+const realIdleLimitMs = 150_000;
 const testFile = /\.test\.[cm]?[jt]sx?$/;
+const browserTestFile = /\.browser\.test\.[cm]?[jt]sx?$/;
 const contractTestFile = /\.contract\.test\.[cm]?[jt]sx?$/;
 const sourceExtension = /\.[cm]?[jt]sx?$/;
 
@@ -196,6 +199,31 @@ function escapeRegExp(text: string): string {
 /** A vitest `-t` pattern that matches every test except the skipped ones. */
 export function skipPattern(skips: ReadonlyArray<SyncSkip>): string {
   return `^(?![\\s\\S]*(?:${skips.map((skip) => escapeRegExp(skip.test)).join("|")}))[\\s\\S]*$`;
+}
+
+/**
+ * The Vitest filters of each concurrent run. Browser tests need Chromium, so they run after landing
+ * with the tests tagged "real" and never before a push.
+ */
+export function gateSelections(
+  real: boolean,
+  files: ReadonlyArray<string>,
+  shared: ReturnType<typeof sharedForkTests>,
+): ReadonlyArray<ReadonlyArray<string>> {
+  const tagged = [
+    `--tagsFilter=${real ? "real" : "!real"}`,
+    ...files.filter((file) => !browserTestFile.test(file)),
+    ...shared.locations,
+  ];
+  if (!real) return [tagged];
+  const browserFiles = files.filter((file) => browserTestFile.test(file));
+  return [
+    tagged,
+    ...(browserFiles.length === 0 ? [] : [browserFiles]),
+    ...(shared.browserFiles.length === 0
+      ? []
+      : [[...shared.browserFiles, "-t", shared.browserPatterns.join("|")]]),
+  ];
 }
 
 /** The environment for the test run, without ambient GitHub credentials. */
@@ -375,32 +403,26 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
     ...testEnvironment(process.env),
     ...(real ? {} : { FORK_TEST_LIMIT_MS: String(gateTestLimitMs) }),
   };
-  const run = (workers: number, filters: ReadonlyArray<string>) =>
-    runTests(
-      [
-        "test",
-        "run",
-        "--reporter=verbose",
-        "--fileParallelism",
-        "--pool=threads",
-        `--maxWorkers=${workers}`,
-        `--tagsFilter=${real ? "real" : "!real"}`,
-        ...filters,
-      ],
-      env,
-      gateIdleLimitMs,
-      budget,
-    );
-  const [main, browser] = await Promise.all([
-    run(Math.min(9, Math.ceil(NodeOS.availableParallelism() * 0.65)), [
-      ...files,
-      ...shared.locations,
-    ]),
-    shared.browserFiles.length === 0
-      ? 0
-      : run(2, [...shared.browserFiles, "-t", shared.browserPatterns.join("|")]),
-  ]);
-  const code = main || browser;
+  const selections = gateSelections(real, files, shared);
+  const codes = await Promise.all(
+    selections.map((filters, index) =>
+      runTests(
+        [
+          "test",
+          "run",
+          "--reporter=verbose",
+          "--fileParallelism",
+          "--pool=threads",
+          `--maxWorkers=${index === 0 ? Math.min(9, Math.ceil(NodeOS.availableParallelism() * 0.65)) : 2}`,
+          ...filters,
+        ],
+        env,
+        real ? realIdleLimitMs : gateIdleLimitMs,
+        budget,
+      ),
+    ),
+  );
+  const code = codes.find((exit) => exit !== 0) ?? 0;
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (budget.aborted) {
     console.error(
