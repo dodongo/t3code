@@ -1,6 +1,9 @@
 @import "tailwindcss" source(none);
 @source "./WorkflowGraph.tsx";
 @theme {
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: calc(1 / 0.6875);
+  --color-success: light-dark(#067e79, #42c5bf);
   --color-background: Canvas;
   --color-foreground: CanvasText;
   --color-muted: color-mix(in srgb, CanvasText 8%, Canvas);

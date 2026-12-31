@@ -35,7 +35,7 @@ export function workflowDocument(): Plugin {
       this.emitFile({
         type: "asset",
         fileName: "workflow-graph.html",
-        source: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css.source}</style></head><body><main id="root" data-uri="__WORKFLOW_URI__">Loading…</main><script>${script.code.replaceAll(/<\/script/gi, "<\\/script")}</script></body></html>`,
+        source: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css.source}</style></head><body><main id="root" data-environment="__WORKFLOW_ENVIRONMENT__" data-uri="__WORKFLOW_URI__">Loading…</main><script>${script.code.replaceAll(/<\/script/gi, "<\\/script")}</script></body></html>`,
       });
     },
   };

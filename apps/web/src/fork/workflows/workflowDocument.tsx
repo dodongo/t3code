@@ -1,3 +1,5 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { observeResize } from "~/lib/observeResize";
 import { MCP_APP_PROTOCOL_VERSION } from "@t3tools/shared/mcpApp";
 import { GTProvider, T, initializeGT } from "gt-react";
@@ -14,6 +16,8 @@ async function start(container: HTMLElement, uri: string) {
   const post = (message: object) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
   const expand = () =>
     post({ id: "expand", method: "ui/request-display-mode", params: { mode: "fullscreen" } });
+  const environment = decodeURIComponent(container.dataset.environment ?? "");
+  let linkId = 0;
   let supportsFullscreen = false;
   let inline = true;
   let stale = false;
@@ -31,6 +35,13 @@ async function start(container: HTMLElement, uri: string) {
             key={graph.detail?.run.runId ?? graph.workflow}
             {...graph}
             standalone
+            onOpenThread={({ threadId, environmentId }) => {
+              const url = hostedThreadLink({
+                threadId: ThreadId.make(threadId),
+                environmentId: EnvironmentId.make(environmentId ?? environment),
+              });
+              post({ id: `thread-${++linkId}`, method: "ui/open-link", params: { url } });
+            }}
             onExpand={inline && supportsFullscreen ? expand : undefined}
           />
         )}

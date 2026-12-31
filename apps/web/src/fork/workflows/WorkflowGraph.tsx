@@ -4,7 +4,7 @@ import type {
   WorkflowStep,
 } from "@t3tools/contracts/workflow";
 import {
-  ArrowDownIcon,
+  CornerUpLeftIcon,
   ArrowRightIcon,
   CheckIcon,
   ClockIcon,
@@ -13,18 +13,21 @@ import {
   RefreshCcwIcon,
   XIcon,
 } from "lucide-react";
-import { T, useGT, Var } from "gt-react";
-import { useState, useRef, useLayoutEffect } from "react";
-import { flushSync } from "react-dom";
+import { T, useGT, useMessages, Var } from "gt-react";
+import { useState, useRef, useId } from "react";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { graphLayout } from "./graphLayout";
 import { observeResize } from "~/lib/observeResize";
 import type { WorkflowThreadTarget } from "~/components/workflows/WorkflowRunFeed";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/cn";
 import { type GraphNode, workflowGraphNodes } from "./graph";
 
-function usesPageScroll(button: HTMLButtonElement) {
-  const list = button.closest("ol");
-  return list && getComputedStyle(list).overflowY === "visible";
+const colors = { latest: "#388fff", earlier: "#299e9b", unused: "#808690" };
+function showSheet(dialog: HTMLDialogElement | null) {
+  if (!dialog) return;
+  dialog.showModal();
+  return () => dialog.close();
 }
 
 export function WorkflowGraph({
@@ -44,7 +47,7 @@ export function WorkflowGraph({
   readonly onExpand?: (() => void) | undefined;
   readonly openRun?: ((step?: WorkflowStep) => void) | undefined;
 }) {
-  const inline = !onOpenThread;
+  const inline = standalone || !onOpenThread;
   const gt = useGT();
   const run = detail?.run;
   const definition = snapshot.workflows.find(
@@ -61,43 +64,78 @@ export function WorkflowGraph({
     (item) => item.workflow === scheduler?.name && item.version === scheduler.version,
   );
   const nodes = workflowGraphNodes(definition, detail);
-  const ids = new Map(graph?.nodes.map(({ id }, index) => [id, index]));
   const [picked, setPicked] = useState<string | null>(null);
+  const [closed, setClosed] = useState(false);
+  const [width, setWidth] = useState(0);
+  const marker = useId();
   const pickedIndex = nodes.findIndex((item) => item.id === picked);
   const buttons = useRef(new Map<number, HTMLButtonElement>());
-  const inspector = useRef<HTMLDivElement>(null);
   const active = nodes.findIndex((node) => node.current);
+  const lastStep = detail?.steps.at(-1);
   const selected =
     pickedIndex >= 0
       ? pickedIndex
-      : active < 0
-        ? Math.max(
-            0,
-            nodes.findLastIndex((node) => node.history.length > 0),
-          )
-        : active;
+      : active >= 0
+        ? active
+        : Math.max(0, lastStep ? nodes.findIndex((item) => item.history.includes(lastStep)) : 0);
   const node = nodes[selected];
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the selected step visible in the graph scrollport as execution advances.
-  useLayoutEffect(() => {
-    const button = buttons.current.get(selected);
-    const list = button?.closest("ol");
-    if (!list || !button) return;
+  const wide = width >= 720;
+  const panel = wide && !closed;
+  const canvasWidth = Math.max(1, width - (panel ? 304 : 0));
+  const { boxes, card, height, links, canvasHeight } = graphLayout(nodes, canvasWidth);
+  const measure = (section: HTMLElement | null) => {
+    if (!section) return;
+    setWidth(section.clientWidth);
+    let frame = 0;
+    const stop = observeResize(section, () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setWidth(section.clientWidth));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
+  };
+  const reveal = (list: HTMLOListElement | null) => {
+    if (!list) return;
     return observeResize(list, () => {
-      if (list.scrollHeight <= list.clientHeight) return;
+      const button = buttons.current.get(selected);
+      if (!button || list.scrollHeight <= list.clientHeight) return;
       const { top, bottom } = button.getBoundingClientRect();
       const bounds = list.getBoundingClientRect();
       if (top < bounds.top || bottom > bounds.bottom)
         list.scrollTop += top - bounds.top - list.clientHeight / 3;
     });
-  }, [buttons, selected]);
+  };
   const jump = (index: number) => {
     setPicked(nodes[index]?.id ?? null);
-    const button = buttons.current.get(index);
-    button?.focus({ preventScroll: true });
-    if (button && usesPageScroll(button)) button.scrollIntoView({ block: "center" });
+    setClosed(false);
   };
+  const inspect = !!node && !closed && (wide || pickedIndex >= 0);
+  const inspector = inspect && (
+    <NodeInspector
+      key={node.id}
+      node={node}
+      nodes={nodes}
+      jump={jump}
+      close={() => {
+        setClosed(true);
+        buttons.current.get(selected)?.focus({ preventScroll: true });
+      }}
+      openThread={
+        onOpenThread
+          ? (step) => {
+              if (step.threadId)
+                onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
+            }
+          : openRun
+      }
+    />
+  );
+
   return (
     <section
+      ref={measure}
       aria-label={gt`Workflow graph`}
       className="@container/graph flex min-w-0 flex-col gap-3 text-xs"
     >
@@ -151,42 +189,65 @@ export function WorkflowGraph({
           )}
         </div>
       ) : null}
-      {active >= 0 && (
-        <button
-          type="button"
-          className="flex items-center gap-2 self-start text-info-foreground hover:underline"
-          onClick={() => {
-            jump(active);
-            setPicked(null);
-          }}
-        >
-          <CornerDownRightIcon className="size-4" />
-          <T>
-            Current:{" "}
-            <Var>
-              {nodes
-                .filter((item) => item.current)
-                .map((item) => item.label)
-                .join(", ")}
-            </Var>
-          </T>
-        </button>
-      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground">
+        {graph && run && (
+          <>
+            <span className="flex items-center gap-1.5">
+              <span className="w-5 rounded border-t-4 border-info" />
+              <T>Latest pass</T>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-5 border-t-2" style={{ borderColor: colors.earlier }} />
+              <T>Earlier passes</T>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-5 border-t border-dashed border-current" />
+              <T>Not taken</T>
+            </span>
+          </>
+        )}
+        {active >= 0 && (
+          <button
+            type="button"
+            className="ms-auto flex items-center gap-2 rounded-md border border-border px-2 py-1.5 text-info-foreground hover:bg-muted"
+            onClick={() => {
+              setPicked(null);
+              setClosed(false);
+              const button = buttons.current.get(active);
+              button?.focus({ preventScroll: true });
+              button?.scrollIntoView({ block: "nearest" });
+            }}
+          >
+            <CornerDownRightIcon className="size-4 shrink-0" />
+            <T>
+              Current:{" "}
+              <Var>
+                {nodes
+                  .filter((item) => item.current)
+                  .map((item) => item.label)
+                  .join(", ")}
+              </Var>
+            </T>
+          </button>
+        )}
+      </div>
       {!node ? (
         <p className="text-muted-foreground">
           <T>No recorded steps yet.</T>
         </p>
       ) : (
-        <div className="grid min-w-0 grid-cols-1 items-start gap-3 @xl/graph:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 items-start gap-4">
           <ol
+            ref={reveal}
             className={cn(
-              "relative px-1 py-2 @xl/graph:max-h-[32rem]",
-              standalone
-                ? "@xl/graph:overflow-y-auto @xl/graph:overscroll-contain"
-                : "max-h-72 overflow-y-auto overscroll-contain",
+              "relative min-w-0 flex-1 rounded-xl [background-image:radial-gradient(color-mix(in_srgb,currentColor_10%,transparent)_1px,transparent_1px)] [background-size:18px_18px]",
+              (wide || !standalone) &&
+                "max-h-[32rem] overflow-y-auto overscroll-contain [scrollbar-width:none]",
             )}
+            style={{ height: canvasHeight }}
           >
             {nodes.map((item, index) => {
+              const box = boxes.get(index)!;
               const status = item.history.at(-1)?.status;
               const Icon = item.current
                 ? ClockIcon
@@ -195,78 +256,102 @@ export function WorkflowGraph({
                   : status === "completed"
                     ? CheckIcon
                     : null;
+              const badges = links.filter((link) => link.from === index && !link.d);
               return (
-                <li key={item.id} className={cn("relative h-20", graph && "mx-7")}>
-                  {item.next?.map((edge, position) => {
-                    const dest = ids.get(edge.to);
-                    const key = JSON.stringify([edge.to, edge.label]);
-                    if (dest === undefined) return null;
-                    const color =
-                      index === selected ? "text-info-foreground z-10" : "text-muted-foreground/50";
-                    if (dest === index + 1)
-                      return (
-                        <ArrowDownIcon
-                          key={key}
-                          aria-hidden
-                          className={cn("absolute left-1/2 top-14 size-6 -translate-x-1/2", color)}
-                        />
-                      );
-                    const back = dest <= index;
-                    return (
-                      <span
-                        key={key}
-                        aria-hidden
-                        className={cn(
-                          "pointer-events-none absolute border-current",
-                          color,
-                          back
-                            ? "right-full rounded-l-lg border-y border-l"
-                            : "left-full rounded-r-lg border-y border-r",
-                        )}
-                        style={{
-                          width: `${0.75 + ((index + position) % 3) * 0.35}rem`,
-                          top: `${1.75 + Math.min(0, dest - index) * 5}rem`,
-                          height: `${Math.abs(dest - index) * 5 + 0.65}rem`,
-                        }}
-                      >
-                        <ArrowRightIcon
-                          className={cn(
-                            "absolute size-3.5",
-                            back ? "-right-1 -top-2" : "-left-1 -bottom-2 rotate-180",
-                          )}
-                        />
-                      </span>
-                    );
-                  })}
+                <li
+                  key={item.id}
+                  style={{ position: "absolute", left: box.x, top: box.y, width: card, height }}
+                >
+                  {index === 0 && (
+                    <svg
+                      aria-hidden="true"
+                      className="pointer-events-none absolute overflow-visible"
+                      style={{
+                        left: -box.x,
+                        top: -box.y,
+                        width: canvasWidth,
+                        height: canvasHeight,
+                      }}
+                    >
+                      <defs>
+                        {Object.entries(colors).map(([key, color]) => (
+                          <marker
+                            key={key}
+                            id={`${marker}-${key}`}
+                            viewBox="0 0 10 10"
+                            markerWidth="9"
+                            markerHeight="9"
+                            refX="9"
+                            refY="5"
+                            markerUnits="userSpaceOnUse"
+                            orient="auto"
+                          >
+                            <path d="M0 0L10 5L0 10L2.5 5Z" fill={color} />
+                          </marker>
+                        ))}
+                      </defs>
+                      {links.map(
+                        ({ from, to, d, route }) =>
+                          d && (
+                            <path
+                              key={`${from}-${to}`}
+                              d={d}
+                              fill="none"
+                              data-route={route}
+                              stroke={colors[route]}
+                              strokeWidth={route === "latest" ? 3 : 1.7}
+                              strokeDasharray={route === "unused" ? "4 4" : undefined}
+                              markerEnd={`url(#${marker}-${route})`}
+                            />
+                          ),
+                      )}
+                    </svg>
+                  )}
                   <button
                     type="button"
                     ref={(button) => {
                       if (button) buttons.current.set(index, button);
                       else buttons.current.delete(index);
                     }}
-                    onClick={(event) => {
-                      if (usesPageScroll(event.currentTarget)) {
-                        flushSync(() => setPicked(item.id));
-                        inspector.current?.scrollIntoView({ block: "start" });
-                      } else setPicked(item.id);
-                    }}
+                    onClick={() => jump(index)}
                     aria-pressed={selected === index}
                     aria-current={item.current ? "step" : undefined}
                     className={cn(
-                      "flex h-14 w-full items-center gap-2 rounded-xl border border-border px-3 text-left hover:bg-muted",
-                      !status && "border-dashed",
-                      item.current && "border-info bg-info/10",
-                      selected === index &&
-                        "ring-2 ring-foreground/60 ring-offset-2 ring-offset-background",
+                      "flex h-full w-full flex-col justify-between gap-1 rounded-xl border border-border bg-muted p-2 text-left hover:border-foreground/70",
+                      card >= 180 && "p-3",
+                      !status && "border-dashed bg-background",
+                      item.current && "border-info bg-info/15",
+                      selected === index && "inset-ring-2 inset-ring-foreground/85",
                     )}
                   >
-                    <span className="font-mono text-muted-foreground">{index + 1}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{item.label}</span>
+                    <span className="flex w-full items-start gap-1.5 font-semibold leading-tight">
                       <span
                         className={cn(
-                          "block truncate text-muted-foreground",
-                          item.current && "text-info-foreground",
+                          "grid size-5 shrink-0 place-items-center rounded-md bg-foreground/10",
+                          item.current && "bg-info/30",
+                        )}
+                      >
+                        {index + 1}
+                      </span>
+                      <span className="line-clamp-3 [overflow-wrap:anywhere]">{item.label}</span>
+                    </span>
+                    <span className="flex w-full items-center gap-1 text-2xs text-muted-foreground">
+                      {Icon && (
+                        <Icon
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            item.current
+                              ? "text-info-foreground"
+                              : status === "failed"
+                                ? "text-destructive"
+                                : "text-success",
+                          )}
+                        />
+                      )}
+                      <span
+                        className={cn(
+                          "truncate",
+                          item.current && "font-semibold text-info-foreground",
                           status === "failed" && "text-destructive",
                         )}
                       >
@@ -274,136 +359,178 @@ export function WorkflowGraph({
                           ? gt`Current`
                           : status === "running"
                             ? gt`Ended`
-                            : (status ?? (item.step ? gt`Not run` : gt`Route`))}
-                        {item.history.length > 1 && (
-                          <> · {gt`Visits: ${{ count: item.history.length }}`}</>
-                        )}
-                        {item.next && item.next.length > 1 && (
-                          <> · {gt`Paths: ${{ count: item.next.length }}`}</>
-                        )}
+                            : status === "failed"
+                              ? gt`Failed`
+                              : item.history.length > 1
+                                ? gt`${{ count: item.history.length }} visits`
+                                : item.history.length === 1
+                                  ? gt`1 visit`
+                                  : item.step
+                                    ? gt`Not run`
+                                    : gt`Route`}
                       </span>
+                      {badges.length > 0 && (
+                        <span className="ms-auto flex shrink-0 items-center gap-1">
+                          {badges.slice(0, 2).map(({ to, route }) => {
+                            const Badge =
+                              to === index
+                                ? RefreshCcwIcon
+                                : to < index
+                                  ? CornerUpLeftIcon
+                                  : ArrowRightIcon;
+                            return (
+                              <span
+                                key={to}
+                                style={{ color: route === "unused" ? undefined : colors[route] }}
+                                className="flex items-center gap-0.5 rounded border border-current/30 p-0.5"
+                              >
+                                <Badge className="size-3" />
+                                {to !== index && to + 1}
+                              </span>
+                            );
+                          })}
+                          {badges.length > 2 && `+${badges.length - 2}`}
+                        </span>
+                      )}
                     </span>
-                    {Icon && <Icon className="size-4 shrink-0" />}
                   </button>
                 </li>
               );
             })}
           </ol>
-          <div ref={inspector} className="min-w-0">
-            <NodeInspector
-              key={node.id}
-              node={node}
-              ids={ids}
-              nodes={nodes}
-              jump={jump}
-              openRun={
-                !onOpenThread
-                  ? openRun
-                  : (step) => {
-                      if (onOpenThread && step?.threadId) {
-                        onOpenThread({
-                          threadId: step.threadId,
-                          environmentId: step.environmentId,
-                        });
-                      } else openRun?.(step);
-                    }
-              }
-            />
-          </div>
+          {panel
+            ? inspector
+            : inspector && (
+                <dialog
+                  ref={showSheet}
+                  aria-label={gt`Selected step`}
+                  onCancel={() => setClosed(true)}
+                  className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[min(82dvh,calc(100dvh-var(--ios-header,0px)-1rem))] w-full max-w-none overscroll-contain rounded-t-2xl border border-border bg-background text-foreground backdrop:bg-black/50"
+                >
+                  {inspector}
+                </dialog>
+              )}
         </div>
       )}
     </section>
   );
 }
-
 function NodeInspector({
   node,
-  ids,
   nodes,
   jump,
-  openRun,
+  close,
+  openThread,
 }: {
   readonly node: GraphNode;
-  readonly ids: ReadonlyMap<string, number>;
   readonly nodes: readonly GraphNode[];
   readonly jump: (index: number) => void;
-  readonly openRun?: ((step?: WorkflowStep) => void) | undefined;
+  readonly close: () => void;
+  readonly openThread: ((step: WorkflowStep) => void) | undefined;
 }) {
   const gt = useGT();
-  const [visit, setVisit] = useState("");
+  const m = useMessages();
+  const [visit, setVisit] = useState<string | null>(null);
   const step = node.history.find((item) => item.name === visit) ?? node.history.at(-1);
+  const index = nodes.indexOf(node);
   return (
-    <div className="min-w-0 space-y-3 rounded-xl border border-border p-3 [overflow-wrap:anywhere]">
-      <h4 className="text-sm font-medium">{node.label}</h4>
-      {node.next?.map((edge) => {
-        const dest = ids.get(edge.to);
-        if (dest === undefined) return null;
-        const Icon = dest <= nodes.indexOf(node) ? RefreshCcwIcon : ArrowRightIcon;
-        return (
-          <button
-            key={JSON.stringify([edge.to, edge.label])}
-            type="button"
-            className="flex w-full items-center gap-2 rounded-md bg-muted p-2 text-left hover:underline"
-            onClick={() => jump(dest)}
-          >
-            <Icon className="size-3 shrink-0" />
-            <span>
-              {edge.label && <span className="block text-muted-foreground">{edge.label}</span>}
-              {dest + 1}. {nodes[dest]?.label}
-            </span>
-          </button>
-        );
-      })}
-      {node.history.length > 1 && (
-        <select
-          aria-label={gt`Step visit`}
-          className="w-full rounded-md border border-border bg-background p-1"
-          value={visit}
-          onChange={(event) => setVisit(event.target.value)}
+    <aside className="max-h-[inherit] w-full shrink-0 space-y-3 overflow-y-auto overscroll-contain rounded-xl border border-border p-4 text-xs [overflow-wrap:anywhere] @min-[720px]/graph:max-h-[32rem] @min-[720px]/graph:w-72">
+      <div className="flex items-center justify-between text-muted-foreground">
+        <T>Selected step</T>
+        <button
+          type="button"
+          aria-label={gt`Close details`}
+          onClick={close}
+          className="-m-3 grid size-11 place-items-center rounded-md hover:text-foreground"
         >
-          <option value="">
-            <T>Latest visit</T>
-          </option>
-          {node.history.map((item) => (
-            <option key={item.name} value={item.name}>
-              {item.name} · {item.status}
-            </option>
-          ))}
-        </select>
-      )}
+          <XIcon className="size-4" />
+        </button>
+      </div>
+      <div className="flex items-start gap-2">
+        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-foreground text-background">
+          {index + 1}
+        </span>
+        <h4 className="text-sm font-semibold">{node.label}</h4>
+      </div>
       {step ? (
         <>
-          <div>
+          <h5 className="border-t border-border pt-3 font-medium">
+            <T>Visits</T>
+          </h5>
+          <div className="max-h-40 overflow-auto">
+            {node.history
+              .map((item, i) => {
+                const current = item.status === "running";
+                const Icon = current ? ClockIcon : item.status === "failed" ? XIcon : CheckIcon;
+                return (
+                  <button
+                    key={item.name}
+                    type="button"
+                    aria-pressed={item === step}
+                    onClick={() => setVisit(item.name)}
+                    className="flex w-full items-center gap-2 rounded-md p-2 hover:bg-muted aria-pressed:bg-muted"
+                  >
+                    <Icon
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        current
+                          ? "text-info-foreground"
+                          : item.status === "failed"
+                            ? "text-destructive"
+                            : "text-success",
+                      )}
+                    />
+                    <span>
+                      {gt`Pass ${{ pass: node.visits[i] }}`} ·{" "}
+                      {current && !node.current ? gt`Ended` : item.status}
+                    </span>
+                    {item.endedAt && (
+                      <span className="ms-auto text-muted-foreground">
+                        {formatDuration(Date.parse(item.endedAt) - Date.parse(item.startedAt), m)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+              .reverse()}
+          </div>
+          <div key={step.name} className="space-y-2">
             <code>{step.name}</code>
-            <p className="mt-1 text-muted-foreground">
-              {step.kind} · {step.status} ·{" "}
+            <p className="text-muted-foreground">
+              {step.kind} ·{" "}
               <T>
                 Attempts: <Var>{step.attempts}</Var>
               </T>
             </p>
-            <time>{new Date(step.startedAt).toLocaleString()}</time>
+            <time className="block text-muted-foreground">
+              {new Date(step.startedAt).toLocaleString()}
+            </time>
+            {step.threadId && openThread && (
+              <button
+                type="button"
+                className="py-1 text-info-foreground hover:underline"
+                onClick={() => openThread(step)}
+              >
+                <T>Open agent thread</T>
+              </button>
+            )}
+            {step.detail && (
+              <p className={step.status === "failed" ? "text-destructive" : undefined}>
+                {step.detail}
+              </p>
+            )}
+            {step.said && <p>{step.said}</p>}
+            {step.result !== null && (
+              <details>
+                <summary className="cursor-pointer font-medium">
+                  <T>Output</T>
+                </summary>
+                <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">
+                  {JSON.stringify(step.result, null, 2)}
+                </pre>
+              </details>
+            )}
           </div>
-          {step.threadId && openRun && (
-            <Button size="sm" variant="outline" onClick={() => openRun(step)}>
-              <T>Open agent thread</T>
-            </Button>
-          )}
-          {step.detail && (
-            <p className={step.status === "failed" ? "text-destructive" : undefined}>
-              {step.detail}
-            </p>
-          )}
-          {step.said && <p>{step.said}</p>}
-          {step.result !== null && (
-            <details>
-              <summary className="cursor-pointer font-medium">
-                <T>Output</T>
-              </summary>
-              <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">
-                {JSON.stringify(step.result, null, 2)}
-              </pre>
-            </details>
-          )}
         </>
       ) : node.step ? (
         <p className="text-muted-foreground">
@@ -416,6 +543,43 @@ function NodeInspector({
           </T>
         </p>
       ) : null}
-    </div>
+      {node.paths.length > 0 && (
+        <>
+          <h5 className="border-t border-border pt-3 font-medium">
+            <T>Outgoing paths</T>
+          </h5>
+          {node.paths.map(({ to, label, passes }) => {
+            const Icon = to <= index ? RefreshCcwIcon : ArrowRightIcon;
+            return (
+              <button
+                key={JSON.stringify([to, label])}
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md py-1 text-left hover:bg-muted"
+                onClick={() => jump(to)}
+              >
+                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted">
+                  {to + 1}
+                </span>
+                <span className="min-w-0 flex-1 space-y-1">
+                  <span className="block font-medium">{nodes[to]?.label}</span>
+                  {label && <span className="block text-muted-foreground">{label}</span>}
+                  {passes.length > 0 && (
+                    <span
+                      className="block"
+                      style={{
+                        color: passes.at(-1) === node.latestPass ? colors.latest : colors.earlier,
+                      }}
+                    >
+                      {passes.map((pass) => gt`Pass ${{ pass }}`).join(", ")}
+                    </span>
+                  )}
+                </span>
+                <Icon className="size-4 shrink-0" />
+              </button>
+            );
+          })}
+        </>
+      )}
+    </aside>
   );
 }

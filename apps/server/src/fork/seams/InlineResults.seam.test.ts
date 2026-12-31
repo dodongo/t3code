@@ -213,7 +213,7 @@ it.effect("publishes direct and nested results once even when the caller discard
     expect((yield* projections.getThreadProjection(threadId)).turnItems).toEqual(turnItems);
     yield* fs.writeFileString(
       config.baseDir + "/workflow-graph.html",
-      '<html><head></head><body data-uri="__WORKFLOW_URI__"></body></html>',
+      '<html><head></head><body data-environment="__WORKFLOW_ENVIRONMENT__" data-uri="__WORKFLOW_URI__"></body></html>',
     );
     expect((yield* call(visualize, { workflow: "demo/watch" })).structuredContent).toEqual({
       shown: true,
@@ -241,6 +241,7 @@ it.effect("publishes direct and nested results once even when the caller discard
       config.attachmentsDir + "/" + app?.attachmentId + ".html",
     );
     expect(document).toContain('data-uri="ui://t3-workflow/definition/demo%2Fwatch"');
+    expect(document).toContain(`data-environment="${scope.environmentId}"`);
     expect(document).toContain("Content-Security-Policy");
   }).pipe(Effect.provide(tools)),
 );

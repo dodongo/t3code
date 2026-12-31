@@ -101,7 +101,14 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
           {
             uri: resourceUri,
             mimeType: MCP_APP_MIME_TYPE,
-            text: template.replace("__WORKFLOW_URI__", resourceUri),
+            text: template
+              .replace(
+                "__WORKFLOW_ENVIRONMENT__",
+                encodeURIComponent(
+                  (yield* McpInvocationContext.McpInvocationContext).environmentId,
+                ),
+              )
+              .replace("__WORKFLOW_URI__", resourceUri),
           },
         ],
       }).pipe(Effect.mapError(unavailable));
