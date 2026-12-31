@@ -45,7 +45,9 @@ import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
 const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
-  grantPreviewPermissions: async () => {},
+  grantPreviewPermissions: async () => {
+    if (permissionFailure) throw permissionFailure;
+  },
   presentAsChrome: async () => {},
   create: (options) => ({
     async contextFor(profileId: string, isolationKey?: string) {
@@ -382,6 +384,7 @@ let pageCopy = "";
 let keyCopy = "";
 let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
+let permissionFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
@@ -553,6 +556,7 @@ beforeEach(() => {
   heldStill = null;
   contextFailure = null;
   pageSetupFailure = null;
+  permissionFailure = null;
   initialNavigation = null;
   pageCopy = "";
   keyCopy = "";
@@ -4471,6 +4475,28 @@ it.effect(
         ],
       });
     }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("a tab whose permission grant fails closes its page in a shared profile", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      permissionFailure = new Error("Permission grant failed");
+      const opened = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "default" },
+        })
+        .pipe(Effect.result);
+      expect(opened).toMatchObject({ _tag: "Failure" });
+      expect(contextRequests).toEqual([{ profileId: "default", isolated: false }]);
+      expect(contexts[0]!.page.isClosed()).toBe(true);
+      expect(contexts[0]!.close).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("failed session and browser launches release capacity, as does closing a tab", () =>

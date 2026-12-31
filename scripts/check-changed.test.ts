@@ -231,6 +231,7 @@ function launcherFixture() {
       "fixture",
     );
   commit();
+  git("update-ref", "refs/remotes/upstream/main", "HEAD");
   const records = NodePath.join(root, "records");
   NodeFS.mkdirSync(records);
   return {
@@ -310,12 +311,12 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
-it("runs fork tests instead of upstream tests when integrating a nightly", () => {
+it("runs fork tests instead of upstream tests when integrating untagged upstream commits", () => {
   using project = launcherFixture();
   project.write("packages/example/feature.test.ts", "export {};\n");
   project.git("add", ".");
   project.commit();
-  project.git("tag", "v0.1.19-nightly.20261227.6859");
+  project.git("update-ref", "refs/remotes/upstream/main", "HEAD");
   const result = project.run("", [], {}, "HEAD^");
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const calls = project.calls().map(({ args }) => args);

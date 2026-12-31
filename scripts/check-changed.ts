@@ -381,16 +381,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
-  const syncingNightly =
-    (yield* gitLines(root, [
-      "tag",
-      "--merged",
-      "HEAD",
-      "--no-merged",
-      base,
-      "--list",
-      "v*-nightly.*",
-    ])).length > 0;
+  const upstream = (yield* gitLines(root, ["merge-base", "HEAD", "upstream/main"]))[0]!;
+  const syncingUpstream =
+    (yield* gitLines(root, ["rev-list", "--max-count=1", upstream, `^${base}`])).length > 0;
   // --no-renames lists a rename as its old and new path, as CI does.
   const changedFiles = gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]);
   const untrackedFiles = gitPaths(root, "ls-files", ["--others", "--exclude-standard"]);
@@ -466,7 +459,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     };
     const keyHash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
-    keyHash.update(`${syncingNightly}\0${process.version}\0${base}\0${ci}\0`);
+    keyHash.update(`${syncingUpstream}\0${process.version}\0${base}\0${ci}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
@@ -544,8 +537,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const testChanges = syncingNightly ? [] : files;
-  const testSources = syncingNightly ? [] : code;
+  const testChanges = syncingUpstream ? [] : files;
+  const testSources = syncingUpstream ? [] : code;
   const tests = new Set(testSources.filter((file) => TEST.test(file)));
   const listings = new Map<string, ReadonlyArray<string>>();
   const presentCode = new Set(testSources);
@@ -572,7 +565,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   for (const test of docReaderTests(testChanges)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
-  if (!syncingNightly && affected.includes("t3"))
+  if (!syncingUpstream && affected.includes("t3"))
     tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests, platform);
 
@@ -726,7 +719,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
-    ...(syncingNightly
+    ...(syncingUpstream
       ? [{ ...command("fork tests", ["exec", "node", "scripts/fork-tests.ts"]), serial: true }]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.

@@ -1389,8 +1389,10 @@ const make = Effect.gen(function* () {
     if (isolatedContext) opened.push(() => context.close());
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
     const page = adopted?.page ?? attached?.page ?? desktop?.page ?? (await context.newPage());
-    if (!desktop && !chrome) await contextsProvider.grantPreviewPermissions(context, page);
-    if (!desktop && !chrome) opened.push(() => page.close());
+    if (!desktop && !chrome) {
+      opened.push(() => page.close());
+      await contextsProvider.grantPreviewPermissions(context, page);
+    }
     const cdp = await answered(context.newCDPSession(page));
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
     const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);
