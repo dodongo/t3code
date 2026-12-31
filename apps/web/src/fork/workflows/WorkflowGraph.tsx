@@ -94,7 +94,7 @@ export function WorkflowGraph({
         </span>
         {onExpand && (
           <Button size="sm" variant="outline" className="ms-auto min-h-10" onClick={onExpand}>
-            <T>Expand diagram</T>
+            {gt`Expand diagram`}
           </Button>
         )}
         {inline && run && openRun && (

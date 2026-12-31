@@ -147,6 +147,17 @@ it("shows unvisited paths, follows execution and inspects earlier visits without
   expect(screen.getByText("Open agent thread").query()).not.toBeNull();
 });
 
+it("offers expansion only when the host supports it", async () => {
+  const onExpand = vi.fn();
+  const props = { snapshot, workflow: "monitor", detail };
+  await using screen = await render(<WorkflowGraph {...props} onExpand={onExpand} />);
+  const expand = screen.getByRole("button", { name: "Expand diagram" });
+  await expand.click();
+  expect(onExpand).toHaveBeenCalledOnce();
+  await screen.rerender(<WorkflowGraph {...props} />);
+  expect(expand.query()).toBeNull();
+});
+
 it("does not overlay a different definition version or mark stale running steps current", async () => {
   await using screen = await render(
     <WorkflowGraph

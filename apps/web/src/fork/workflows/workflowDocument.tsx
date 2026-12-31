@@ -14,7 +14,8 @@ async function start(container: HTMLElement, uri: string) {
   const post = (message: object) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
   const expand = () =>
     post({ id: "expand", method: "ui/request-display-mode", params: { mode: "fullscreen" } });
-  let canExpand = false;
+  let supportsFullscreen = false;
+  let inline = true;
   let stale = false;
   const render = (failed: boolean) => {
     stale = failed;
@@ -29,7 +30,7 @@ async function start(container: HTMLElement, uri: string) {
           <WorkflowGraph
             key={graph.detail?.run.runId ?? graph.workflow}
             {...graph}
-            onExpand={canExpand ? expand : undefined}
+            onExpand={inline && supportsFullscreen ? expand : undefined}
           />
         )}
       </GTProvider>,
@@ -67,9 +68,10 @@ async function start(container: HTMLElement, uri: string) {
     if (message.method === "ui/notifications/host-context-changed" || message.id === 0) {
       const context = message.params ?? message.result?.hostContext;
       if (context?.theme) document.documentElement.style.colorScheme = context.theme;
-      if (context?.displayMode) {
-        canExpand =
-          context.displayMode === "inline" && context.availableDisplayModes?.includes("fullscreen");
+      if (context?.displayMode || context?.availableDisplayModes) {
+        if (context.displayMode) inline = context.displayMode === "inline";
+        if (context.availableDisplayModes)
+          supportsFullscreen = context.availableDisplayModes.includes("fullscreen");
         if (ready) render(stale);
       }
       if (message.id !== 0 || ready || !context) return;
