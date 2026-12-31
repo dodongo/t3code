@@ -142,7 +142,7 @@ export function WorkflowGraph({
     const bounds = list.getBoundingClientRect();
     if (top < bounds.top || bottom > bounds.bottom)
       list.scrollTop += top - bounds.top - list.clientHeight / 3;
-  }, [selected]);
+  }, [buttons, selected]);
   const jump = (index: number) => {
     setPicked(nodes[index]?.id ?? null);
     const button = buttons.current.get(index);
