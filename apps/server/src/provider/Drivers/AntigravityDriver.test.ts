@@ -893,128 +893,132 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "refreshes the selected executable and limits form capabilities to chat",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness({ statusCache: completeStatus });
-        yield* h.refresh();
-        const snapshot = yield* h.instance.snapshot.getSnapshot;
-        expect(snapshot.status).toBe("ready");
-        expect(snapshot.auth.status).toBe("authenticated");
-        expect(snapshot.models.map((model) => model.slug)).toEqual([
-          "gemini-test-low",
-          "gemini-test-high",
-        ]);
-        expect(snapshot.models[0]?.aliases).toContain(ANTIGRAVITY_DEFAULT_MODEL);
-        expect(snapshot.models.every((model) => model.isLegacy !== true)).toBe(true);
-        expect(snapshot.slashCommands.map((command) => command.name)).toEqual(["plan", "logout"]);
-        expect(snapshot.supportsTextGeneration).toBe(true);
-        h.controls.selected = h.second;
-        yield* h.refresh();
+  it.effect.skipIf(windowsHost)("refreshes the selected executable", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ statusCache: completeStatus });
+      yield* h.refresh();
+      const snapshot = yield* h.instance.snapshot.getSnapshot;
+      expect(snapshot.status).toBe("ready");
+      expect(snapshot.auth.status).toBe("authenticated");
+      expect(snapshot.models.map((model) => model.slug)).toEqual([
+        "gemini-test-low",
+        "gemini-test-high",
+      ]);
+      expect(snapshot.models[0]?.aliases).toContain(ANTIGRAVITY_DEFAULT_MODEL);
+      expect(snapshot.models.every((model) => model.isLegacy !== true)).toBe(true);
+      expect(snapshot.slashCommands.map((command) => command.name)).toEqual(["plan", "logout"]);
+      expect(snapshot.supportsTextGeneration).toBe(true);
+      h.controls.selected = h.second;
+      yield* h.refresh();
 
-        expect(h.acquisitions).toEqual([
-          { binaryPath: "", path: h.instancePath },
-          { binaryPath: "", path: h.instancePath },
+      expect(h.acquisitions).toEqual([
+        { binaryPath: "", path: h.instancePath },
+        { binaryPath: "", path: h.instancePath },
+      ]);
+      const agentLaunches = h.launches.filter((launch) => launch.agent);
+      expect(agentLaunches.map((launch) => launch.command)).toEqual([
+        h.first.executablePath,
+        h.second.executablePath,
+      ]);
+      for (const launch of agentLaunches) {
+        expect(launch.args).toEqual([
+          "acp",
+          "--gemini-dir",
+          h.profileDirectory,
+          "--app-data-dir",
+          "antigravity-acp",
         ]);
-        const agentLaunches = h.launches.filter((launch) => launch.agent);
-        expect(agentLaunches.map((launch) => launch.command)).toEqual([
-          h.first.executablePath,
-          h.second.executablePath,
-        ]);
-        for (const launch of agentLaunches) {
-          expect(launch.args).toEqual([
-            "acp",
-            "--gemini-dir",
-            h.profileDirectory,
-            "--app-data-dir",
-            "antigravity-acp",
-          ]);
-          expect(launch.profileDirectory).toBe(h.profileDirectory);
-          expect(launch.forceFileStorage).toBe("1");
-          expect(launch.extendEnv).toBe(false);
-        }
-        for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
-        expect(h.releases).toEqual([h.first.version, h.second.version]);
-        const requests = yield* h.readRequests;
-        const refreshMethods = [
-          "initialize",
-          "auth/login",
-          "session/new",
-          "session/set_config_option",
-          "session/set_config_option",
-        ];
-        expect(requests.map((request) => request.method)).toEqual([
-          ...refreshMethods,
-          ...refreshMethods,
-        ]);
-        // Each refresh reads the other model's levels, then restores the model it started on.
-        expect(
-          requests
-            .filter((request) => request.method === "session/set_config_option")
-            .map((request) => [request.params?.configId, request.params?.value]),
-        ).toEqual([
-          ["model", "gemini-test-high"],
-          ["model", "gemini-test-low"],
-          ["model", "gemini-test-high"],
-          ["model", "gemini-test-low"],
-        ]);
-        expect(
-          requests
-            .filter((request) => request.method === "auth/login")
-            .map((request) => request.params?.methodId),
-        ).toEqual(["oauth-personal", "oauth-personal"]);
-        expect(
-          requests
-            .filter((request) => request.method === "session/new")
-            .map((request) => request.params?.mcpServers),
-        ).toEqual([[], []]);
-        yield* h.assertClosed;
-        yield* h.instance.textGeneration
-          .generateThreadTitle({
-            cwd: h.profileDirectory,
-            message: "Name this thread",
-            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
-          })
-          .pipe(Effect.ignore);
-        const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-chat-" });
-        const threadId = ThreadId.make("thread-antigravity-capabilities");
-        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          cwd: workspace,
-        });
-        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
-        const session = yield* h.instance.orchestrationAdapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("provider-session-antigravity-capabilities"),
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        expect(launch.profileDirectory).toBe(h.profileDirectory);
+        expect(launch.forceFileStorage).toBe("1");
+        expect(launch.extendEnv).toBe(false);
+      }
+      for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
+      expect(h.releases).toEqual([h.first.version, h.second.version]);
+      const requests = yield* h.readRequests;
+      const refreshMethods = [
+        "initialize",
+        "auth/login",
+        "session/new",
+        "session/set_config_option",
+        "session/set_config_option",
+      ];
+      expect(requests.map((request) => request.method)).toEqual([
+        ...refreshMethods,
+        ...refreshMethods,
+      ]);
+      // Each refresh reads the other model's levels, then restores the model it started on.
+      expect(
+        requests
+          .filter((request) => request.method === "session/set_config_option")
+          .map((request) => [request.params?.configId, request.params?.value]),
+      ).toEqual([
+        ["model", "gemini-test-high"],
+        ["model", "gemini-test-low"],
+        ["model", "gemini-test-high"],
+        ["model", "gemini-test-low"],
+      ]);
+      expect(
+        requests
+          .filter((request) => request.method === "auth/login")
+          .map((request) => request.params?.methodId),
+      ).toEqual(["oauth-personal", "oauth-personal"]);
+      expect(
+        requests
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params?.mcpServers),
+      ).toEqual([[], []]);
+      yield* h.assertClosed;
+    }),
+  );
 
-        const helper = {
-          fs: { readTextFile: false, writeTextFile: false },
+  it.effect.skipIf(windowsHost)("limits form capabilities to chat", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ statusCache: completeStatus });
+      yield* h.refresh();
+      yield* h.instance.textGeneration
+        .generateThreadTitle({
+          cwd: h.profileDirectory,
+          message: "Name this thread",
+          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+        })
+        .pipe(Effect.ignore);
+      const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-chat-" });
+      const threadId = ThreadId.make("thread-antigravity-capabilities");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+      const session = yield* h.instance.orchestrationAdapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-capabilities"),
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+      const helper = {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        session: { notices: {}, compaction: {} },
+      };
+      expect(
+        (yield* h.readRequests)
+          .filter((request) => request.method === "initialize")
+          .map((request) => request.params?.clientCapabilities),
+      ).toEqual([
+        // A model refresh, then thread title generation.
+        helper,
+        helper,
+        {
+          fs: { readTextFile: true, writeTextFile: false },
           terminal: false,
           session: { notices: {}, compaction: {} },
-        };
-        expect(
-          (yield* h.readRequests)
-            .filter((request) => request.method === "initialize")
-            .map((request) => request.params?.clientCapabilities),
-        ).toEqual([
-          // Two model refreshes, then thread title generation.
-          helper,
-          helper,
-          helper,
-          {
-            fs: { readTextFile: true, writeTextFile: false },
-            terminal: false,
-            session: { notices: {}, compaction: {} },
-            elicitation: { form: {} },
-          },
-        ]);
-      }),
+          elicitation: { form: {} },
+        },
+      ]);
+    }),
   );
 
   it.effect.skipIf(windowsHost)(

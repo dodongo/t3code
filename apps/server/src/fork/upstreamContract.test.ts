@@ -191,18 +191,15 @@ const upstreamSources = (commit: string): Sources => {
 };
 
 const readUpstreamSources = (commit: string): Sources => {
+  let listing: string;
   try {
-    git("cat-file", "-e", `${commit}^{commit}`);
+    listing = git("ls-tree", "-r", "--name-only", commit);
   } catch {
     throw new Error(
       `Upstream commit ${commit} is missing from this clone; fetch it with \`git fetch upstream ${commit}\`.`,
     );
   }
-  const files = new Set(
-    git("ls-tree", "-r", "--name-only", commit)
-      .split("\n")
-      .filter((file) => file !== ""),
-  );
+  const files = new Set(listing.split("\n").filter((file) => file !== ""));
   const blobs = new Map<string, string>();
   // One `git cat-file` per package: a process per directory makes the check take seconds.
   // The programs read only their root file from the server, so its files are read one directory at a time.
