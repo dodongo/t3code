@@ -1419,7 +1419,9 @@ it.effect.each([
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
-        for (const sessionId of [1, 2, 3, 4, 5]) {
+        const acks = () =>
+          session.send.mock.calls.filter(([method]) => method === "Page.screencastFrameAck").length;
+        for (let sessionId = 1; sessionId <= 14; sessionId++) {
           session.emit("Page.screencastFrame", {
             data: Buffer.from(`anim-${sessionId}`).toString("base64"),
             sessionId,
@@ -1428,19 +1430,22 @@ it.effect.each([
           const frame = (yield* Queue.takeAll(viewer.output)).find((item) => item._tag === "frame");
           if (!frame) throw new Error("missing frame");
           yield* Effect.forkScoped(frame.ack);
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+          if (sessionId < 4) {
+            yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+          } else if (sessionId > 4) {
+            yield* Effect.promise(() => vi.advanceTimersByTimeAsync(interval - 1));
+            expect(acks()).toBe(sessionId - 1);
+            yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+            expect(acks()).toBe(sessionId);
+          }
         }
-        const acks = () =>
-          session.send.mock.calls.filter(([method]) => method === "Page.screencastFrameAck").length;
-        expect(acks()).toBe(interval === 33 ? 5 : 4);
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(interval - 33));
-        expect(acks()).toBe(5);
 
         const screencastCalls = () =>
           session.send.mock.calls
             .filter(([method]) => method === "Page.startScreencast")
             .map(([, params]) => params);
-        expect(screencastCalls()).toContainEqual({
+        expect(screencastCalls()).toHaveLength(1);
+        expect(screencastCalls()[0]).toEqual({
           format: "jpeg",
           quality,
           maxWidth: width,
