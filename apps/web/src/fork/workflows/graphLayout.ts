@@ -28,14 +28,20 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     for (const index of row) pending.delete(index);
     rows.push(row);
   }
+  const top =
+    rows[0]?.some((index) => nodes[index]?.paths.some((path) => path.to === index)) ||
+    rows[0]?.length === 3
+      ? 30
+      : 10;
   const boxes = new Map<number, { x: number; y: number; row: number }>();
   rows.forEach((row, r) => {
     const offset = (width - card * row.length - gap * (row.length - 1)) / 2;
     row.forEach((index, col) =>
-      boxes.set(index, { x: offset + col * (card + gap), y: 10 + r * (height + gap), row: r }),
+      boxes.set(index, { x: offset + col * (card + gap), y: top + r * (height + gap), row: r }),
     );
   });
-  const sides = new Set<boolean>();
+  let leftLane = 0;
+  let rightLane = 0;
   const links = nodes.flatMap((node, from) => {
     const a = boxes.get(from)!;
     return [...new Map(node.paths.map((path) => [path.to, path])).values()].map(
@@ -43,37 +49,44 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
         const b = boxes.get(to)!;
         const route: "unused" | "latest" | "earlier" =
           passes.length === 0 ? "unused" : passes.at(-1) === node.latestPass ? "latest" : "earlier";
-        let d: string | undefined;
-        if (to !== 0 && from !== to) {
-          const sign = Math.sign(b.x - a.x);
-          const vertical = Math.sign(b.row - a.row);
-          if (a.row === b.row && Math.abs(b.x - a.x) < (card + gap) * 1.5) {
-            const both = nodes[to]?.paths.some((path) => path.to === from);
-            d = `M${a.x + (sign > 0 ? card : 0)} ${a.y + height / 2 - (both ? sign * 12 : 0)}h${sign * gap}`;
-          } else if (Math.abs(b.row - a.row) === 1) {
-            const x = a.x + card * (0.5 + sign * 0.23);
-            const end = b.x + card * (0.5 - sign * 0.23);
-            const y = a.y + (vertical > 0 ? height : 0);
-            d = `M${x} ${y}c0 ${vertical * gap * 0.8} ${end - x} ${vertical * gap * 0.2} ${end - x} ${vertical * gap}`;
-          } else if (Math.abs(b.row - a.row) > 1) {
-            const right = b.x + card / 2 > width / 2;
-            const side = right ? width - pad / 2 : pad / 2;
-            const y = a.y + height * 0.64;
-            const end = b.y + height * 0.64;
-            const outside = (box: typeof a) =>
-              right ? box.x + card + gap >= width - pad : box.x - gap <= pad;
-            if (!sides.has(right) && outside(b)) {
-              const start = outside(a)
-                ? `M${a.x + (right ? card : 0)} ${y}`
-                : `M${a.x + card * (right ? 0.9 : 0.1)} ${a.y + (vertical > 0 ? height : 0)}v${vertical * gap * 0.72}`;
-              d = `${start}H${side}V${end}H${b.x + (right ? card : 0)}`;
-              sides.add(right);
-            }
-          }
+        const sign = Math.sign(b.x - a.x);
+        const vertical = Math.sign(b.row - a.row);
+        const both = nodes[to]?.paths.some((path) => path.to === from);
+        const offset = both ? 11 : 0;
+        let d: string;
+        if (from === to) {
+          d = `M${a.x + card / 2 - 16} ${a.y}c0 -30 32 -30 32 0`;
+        } else if (!vertical && Math.abs(b.x - a.x) < (card + gap) * 1.5) {
+          d = `M${a.x + (sign > 0 ? card : 0)} ${a.y + height / 2 - sign * offset}h${sign * gap}`;
+        } else if (!vertical) {
+          const rise = sign > 0 ? 16 : 25;
+          d = `M${a.x + card * (0.5 + sign * 0.3)} ${a.y}v-${rise}H${b.x + card * (0.5 + sign * 0.3)}v${rise}`;
+        } else if (Math.abs(b.row - a.row) === 1) {
+          const x = a.x + card * (0.5 + sign * 0.25) + vertical * offset;
+          const end = b.x + card * (0.5 - sign * 0.25) + vertical * offset;
+          const y = a.y + (vertical > 0 ? height : 0);
+          const dy = vertical * gap;
+          d = `M${x} ${y}c0 ${dy * 0.3} ${end - x} ${dy * 0.7} ${end - x} ${dy}`;
+        } else {
+          const right = vertical > 0;
+          const lane = (right ? rightLane++ : leftLane++) % 3;
+          const inset = (pad * (lane + 1)) / 4;
+          const side = right ? width - inset : inset;
+          const port = card * (right ? 0.89 - lane * 0.08 : 0.11 + lane * 0.08);
+          const start = a.y + (vertical > 0 ? height : 0);
+          const end = b.y + (vertical > 0 ? 0 : height);
+          const bend = vertical * gap * (0.4 + 0.1 * lane);
+          d = `M${a.x + port} ${start}v${bend}H${side}V${end - bend}H${b.x + port}V${end}`;
         }
         return { from, to, route, d };
       },
     );
   });
-  return { boxes, card, height, links, canvasHeight: 20 + rows.length * (height + gap) - gap };
+  return {
+    boxes,
+    card,
+    height,
+    links,
+    canvasHeight: top + 10 + rows.length * (height + gap) - gap,
+  };
 }

@@ -4,7 +4,6 @@ import type {
   WorkflowStep,
 } from "@t3tools/contracts/workflow";
 import {
-  CornerUpLeftIcon,
   ArrowRightIcon,
   CheckIcon,
   ClockIcon,
@@ -293,7 +292,6 @@ export function WorkflowGraph({
                   : status === "completed"
                     ? CheckIcon
                     : null;
-              const badges = links.filter((link) => link.from === index && !link.d);
               return (
                 <li
                   key={item.id}
@@ -328,20 +326,17 @@ export function WorkflowGraph({
                           </marker>
                         ))}
                       </defs>
-                      {links.map(
-                        ({ from, to, d, route }) =>
-                          d && (
-                            <path
-                              key={`${from}-${to}`}
-                              d={d}
-                              fill="none"
-                              stroke={colors[route]}
-                              strokeWidth={route === "latest" ? 3 : 1.7}
-                              strokeDasharray={route === "unused" ? "4 4" : undefined}
-                              markerEnd={`url(#${marker}-${route})`}
-                            />
-                          ),
-                      )}
+                      {links.map(({ from, to, d, route }) => (
+                        <path
+                          key={`${from}-${to}`}
+                          d={d}
+                          fill="none"
+                          stroke={colors[route]}
+                          strokeWidth={route === "latest" ? 3 : 1.7}
+                          strokeDasharray={route === "unused" ? "4 4" : undefined}
+                          markerEnd={`url(#${marker}-${route})`}
+                        />
+                      ))}
                     </svg>
                   )}
                   <button
@@ -406,29 +401,6 @@ export function WorkflowGraph({
                                     ? gt`Not run`
                                     : gt`Route`}
                       </span>
-                      {badges.length > 0 && (
-                        <span className="ms-auto flex shrink-0 items-center gap-1">
-                          {badges.slice(0, 2).map(({ to, route }) => {
-                            const Badge =
-                              to === index
-                                ? RefreshCcwIcon
-                                : to < index
-                                  ? CornerUpLeftIcon
-                                  : ArrowRightIcon;
-                            return (
-                              <span
-                                key={to}
-                                style={{ color: route === "unused" ? undefined : colors[route] }}
-                                className="flex items-center gap-0.5 rounded border border-current/30 p-0.5"
-                              >
-                                <Badge className="size-3" />
-                                {to !== index && to + 1}
-                              </span>
-                            );
-                          })}
-                          {badges.length > 2 && `+${badges.length - 2}`}
-                        </span>
-                      )}
                     </span>
                   </button>
                 </li>
