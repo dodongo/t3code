@@ -1,5 +1,6 @@
 // The author-facing primitives. A workflow body is replayed after a restart, so anything that
 // touches the world goes through `step`; these are all a body may use.
+import { WorkflowGraph } from "@t3tools/contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -900,6 +901,7 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>;
   /** The kinds of question it asks, each with the label a list shows, in the order to show them. */
   readonly asks: AskKinds;
+  readonly graph?: WorkflowGraph;
   /** How many of its runs may go on at once; undefined for no limit. */
   readonly concurrency: number | undefined;
   /** Fails with the reason as text: by here nothing reads the error but a person. */
@@ -1021,6 +1023,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
      * listed as Other.
      */
     readonly asks?: AskKinds;
+    readonly graph?: WorkflowGraph;
     /** How many runs of this workflow go on at once, across its versions. Later ones queue. */
     readonly concurrency?: number;
     /**
@@ -1042,6 +1045,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     "resumeAfter",
     "triggers",
     "asks",
+    "graph",
     "concurrency",
     "onEnd",
   ]);
@@ -1080,6 +1084,9 @@ const definitionOf = <P, PI, A, AI, EndError>(
   resumeAfter: options.resumeAfter ?? DEFAULT_RESUME_AFTER,
   triggers: options.triggers ?? [],
   asks: checkAskKinds(name, options.asks),
+  ...(options.graph === undefined
+    ? {}
+    : { graph: Schema.decodeUnknownSync(WorkflowGraph)(options.graph) }),
   concurrency: options.concurrency,
   onEnd:
     options.onEnd === undefined

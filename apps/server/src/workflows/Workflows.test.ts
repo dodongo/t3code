@@ -1203,6 +1203,52 @@ const status =
   (run: WorkflowRun) =>
     statuses.includes(run.status);
 
+it.effect("publishes optional workflow graphs, including loops", () =>
+  Effect.gen(function* () {
+    const graph = {
+      triggeredBy: "parent",
+      nodes: [
+        { id: "entry", label: "Entry", next: [{ to: "repeat" }] },
+        { id: "repeat", label: "Repeat", step: "attempt/*", next: [{ to: "repeat" }] },
+      ],
+    };
+    const options = { version: 1, payload: Schema.Struct({}) };
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const snapshot = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        expect(snapshot.workflows.find(({ name }) => name === "loop")?.graph).toEqual(graph);
+        expect(snapshot.workflows.find(({ name }) => name === "plain")).not.toHaveProperty("graph");
+      }),
+      [
+        workflow("loop", { ...options, graph }, () => Effect.void),
+        workflow("plain", options, () => Effect.void),
+      ],
+    );
+  }),
+);
+
+it("rejects invalid graph metadata at definition time", () => {
+  const node = { id: "a", label: "A" };
+  for (const nodes of [
+    [node, node],
+    [{ ...node, next: [{ to: "missing" }] }],
+    [{ ...node, step: "*" }],
+    [{ ...node, step: "a*b" }],
+    [{ ...node, label: " " }],
+    Array.from({ length: 129 }, (_, index) => ({ ...node, id: String(index) })),
+  ]) {
+    expect(() =>
+      workflow(
+        "invalid",
+        { version: 1, payload: Schema.Struct({}), graph: { nodes } },
+        () => Effect.void,
+      ),
+    ).toThrow();
+  }
+});
+
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
   () =>
