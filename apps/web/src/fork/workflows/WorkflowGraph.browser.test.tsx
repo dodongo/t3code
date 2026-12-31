@@ -4,6 +4,7 @@ import type {
   WorkflowStep,
 } from "@t3tools/contracts/workflow";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import {
@@ -38,7 +39,9 @@ it("opens native agent links beside existing tabs without navigating away", asyn
       />
     </div>,
   );
+  await screen.getByRole("button", { name: /^2 Reply/ }).click();
   await screen.getByText("Open agent thread").click();
+  expect(screen.getByRole("dialog").query()).toBeNull();
   expect(panes.pane).toEqual([{ thread: "first" }, { thread: "new", env: "peer" }]);
   expect(screen.getByText("Open run").query()).toBeNull();
 });
@@ -132,6 +135,7 @@ it("shows unvisited paths, follows execution and inspects earlier visits without
   expect(screen.getByText("every 2m").query()).not.toBeNull();
   expect(screen.getByText("Current: Check").query()).not.toBeNull();
   expect(screen.getByText("Not run").query()).not.toBeNull();
+  await screen.getByRole("button", { name: /^1 Check/ }).click();
   await screen.getByRole("button", { name: /Pass 1.*completed/ }).click();
   await screen.getByText("Output").click();
   expect(screen.getByText('"ready"').query()).not.toBeNull();
@@ -144,16 +148,18 @@ it("shows unvisited paths, follows execution and inspects earlier visits without
     threadId: "thread",
   } satisfies WorkflowStep;
   await screen.rerender(ui([step, { ...step, name: "read-2" }, agent]));
-  expect(screen.getByText("Current: Reply").query()).not.toBeNull();
+  expect(screen.getByRole("heading", { name: "Check" }).query()).not.toBeNull();
+  await screen.getByText("New feedback").click();
   await screen.getByText("Open agent thread").click();
   expect(openRun).toHaveBeenCalledWith(agent);
+  await screen.getByRole("button", { name: /^2 Reply/ }).click();
   await screen.getByText("Refresh").click();
   expect(screen.getByText("Retry", { exact: true }).query()).not.toBeNull();
   await screen.getByText("New feedback").click();
   expect(screen.getByText("Open agent thread").query()).not.toBeNull();
 });
 
-it("keeps the whole graph in the page on phones and scrolls the list independently beside details", async () => {
+it("keeps the whole graph in the page on phones and scrolls long lists independently on desktop", async () => {
   const ui = (width: number) => (
     <div style={{ width }}>
       <WorkflowGraph
@@ -198,14 +204,15 @@ it("reveals newly selected details and jumps back to the current node on phones"
   if (!viewport) throw new Error("Missing graph viewport");
   const top = viewport.getBoundingClientRect().top;
   await screen.getByRole("button", { name: /^1 Check/ }).click();
-  const heading = screen.getByRole("heading", { name: "Check" }).element();
-  const sheet = screen.getByRole("dialog").element();
-  expect(sheet.matches(":modal")).toBe(true);
-  expect(sheet.getBoundingClientRect().bottom).toBeCloseTo(window.innerHeight, 0);
-  expect(heading.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-    sheet.getBoundingClientRect().top,
-  );
+  const scroll = viewport.scrollTop;
+  const dialog = screen.getByRole("dialog").element();
+  const bounds = dialog.getBoundingClientRect();
+  expect(bounds.top).toBeGreaterThan(top);
+  expect(bounds.bottom).toBeLessThan(top + viewport.clientHeight);
+  expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
   await screen.getByText("New feedback").click();
+  expect(viewport.scrollTop).toBe(scroll);
+  expect(screen.getByRole("dialog").element().scrollTop).toBe(0);
   expect(screen.getByRole("heading", { name: "Reply" }).query()).not.toBeNull();
   await screen.getByRole("button", { name: "Close details" }).click();
   expect(screen.getByRole("dialog").query()).toBeNull();
@@ -213,6 +220,47 @@ it("reveals newly selected details and jumps back to the current node on phones"
   const current = screen.getByRole("button", { name: /^2 Reply/ }).element();
   expect(current.getBoundingClientRect().top).toBeGreaterThanOrEqual(top);
   expect(current.getBoundingClientRect().bottom).toBeLessThanOrEqual(top + viewport.clientHeight);
+});
+
+it.each([360, 980])("centers details only inside the graph at %ipx", async (width) => {
+  const outside = vi.fn();
+  await using screen = await render(
+    <div style={{ width }}>
+      <button type="button" onClick={outside}>
+        Outside graph
+      </button>
+      <WorkflowGraph snapshot={snapshot} workflow="monitor" detail={{ ...detail, steps: [step] }} />
+    </div>,
+  );
+  const graph = screen.getByRole("region").element();
+  const list = screen.getByRole("list").element();
+  const trigger = screen.getByRole("button", { name: /^1 Check/ });
+  const before = list.getBoundingClientRect();
+  expect(screen.getByRole("dialog").query()).toBeNull();
+  expect(screen.getByText("Selected step").query()).toBeNull();
+  await trigger.click();
+  const dialog = screen.getByRole("dialog").element();
+  expect(dialog.matches(":modal")).toBe(false);
+  expect(graph.contains(dialog)).toBe(true);
+  expect(list.closest("[inert]")).not.toBeNull();
+  expect(list.getBoundingClientRect()).toEqual(before);
+  const box = dialog.getBoundingClientRect();
+  const area = graph.getBoundingClientRect();
+  expect(box.width).toBeLessThan(area.width);
+  expect(box.height).toBeLessThan(area.height);
+  expect(box.left + box.right).toBeCloseTo(area.left + area.right, 0);
+  expect(box.top + box.bottom).toBeCloseTo(area.top + area.bottom, 0);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Close details" }).element(),
+  );
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getByRole("dialog").query()).toBeNull();
+  expect(document.activeElement).toBe(trigger.element());
+  await trigger.click();
+  await screen.getByRole("button", { name: "Outside graph" }).click();
+  expect(outside).toHaveBeenCalledOnce();
+  await screen.getByRole("region").click({ position: { x: 4, y: 4 }, force: true });
+  expect(screen.getByRole("dialog").query()).toBeNull();
 });
 
 it("dismisses narrow step details before switching to an agent thread", async () => {
@@ -265,16 +313,11 @@ it("keeps the live path highlighted while inspecting another step and its earlie
     </div>
   );
   await using screen = await render(ui(1150));
+  const list = screen.getByRole("list").element();
   const reply = screen.getByRole("list").getByRole("button", { name: /^2 Reply/ });
   await reply.click();
-  expect(reply.element().getAttribute("aria-pressed")).toBe("true");
-  expect(
-    screen
-      .getByRole("list")
-      .getByRole("button", { name: /^1 Check/ })
-      .element()
-      .getAttribute("aria-current"),
-  ).toBe("step");
+  expect(list.querySelector('[aria-pressed="true"]')?.textContent).toContain("Reply");
+  expect(list.querySelector('[aria-current="step"]')?.textContent).toContain("Check");
   expect(screen.getByText("2s", { exact: true }).query()).not.toBeNull();
   expect(screen.getByText("Refresh").element().closest("button")?.textContent).toContain("Pass 1");
   const earlier = screen.getByText("Earlier passes").element().querySelector("span");
@@ -285,7 +328,7 @@ it("keeps the live path highlighted while inspecting another step and its earlie
       (path) => getComputedStyle(path).stroke,
     ),
   ).toContain(getComputedStyle(earlier!).borderTopColor);
-  await screen.getByRole("button", { name: "Current: Check" }).click();
+  await screen.getByText("Refresh").click();
   expect(screen.getByRole("heading", { name: "Check" }).query()).not.toBeNull();
   await screen.getByRole("button", { name: "Close details" }).click();
   expect(screen.getByRole("heading", { name: "Check" }).query()).toBeNull();

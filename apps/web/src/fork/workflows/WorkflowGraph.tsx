@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState, useRef, useId } from "react";
+import { flushSync } from "react-dom";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphLayout } from "./graphLayout";
 import { observeResize } from "~/lib/observeResize";
@@ -36,10 +37,40 @@ function revealSelection(item: HTMLLIElement | null) {
   });
 }
 
-function showSheet(dialog: HTMLDialogElement | null) {
-  if (!dialog) return;
-  dialog.showModal();
-  return () => dialog.close();
+function centerDetails(dialog: HTMLDialogElement | null) {
+  const graph = dialog?.parentElement;
+  if (!dialog || !graph) return;
+  const containers: HTMLElement[] = [];
+  for (let parent = graph.parentElement; parent; parent = parent.parentElement) {
+    if (getComputedStyle(parent).overflowY !== "visible") containers.push(parent);
+  }
+  const position = () => {
+    const bounds = graph.getBoundingClientRect();
+    const header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    let top = Math.max(header, bounds.top);
+    let bottom = Math.min(window.innerHeight, bounds.bottom);
+    for (const container of containers) {
+      const rect = container.getBoundingClientRect();
+      top = Math.max(top, rect.top);
+      bottom = Math.min(bottom, rect.bottom);
+    }
+    if (bottom <= top) return;
+    dialog.style.top = `${top - bounds.top}px`;
+    dialog.style.bottom = `${bounds.bottom - bottom}px`;
+    dialog.style.maxHeight = `${Math.max(0, bottom - top - 24)}px`;
+  };
+  position();
+  dialog.querySelector("button")?.focus({ preventScroll: true });
+  const stop = observeResize([graph, ...containers], position);
+  window.addEventListener("resize", position);
+  window.addEventListener("scroll", position);
+  for (const container of containers) container.addEventListener("scroll", position);
+  return () => {
+    stop();
+    window.removeEventListener("resize", position);
+    window.removeEventListener("scroll", position);
+    for (const container of containers) container.removeEventListener("scroll", position);
+  };
 }
 
 export function WorkflowGraph({
@@ -77,7 +108,7 @@ export function WorkflowGraph({
   );
   const nodes = workflowGraphNodes(definition, detail);
   const [picked, setPicked] = useState<string | null>(null);
-  const [closed, setClosed] = useState(false);
+  const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(0);
   const marker = useId();
   const pickedIndex = nodes.findIndex((item) => item.id === picked);
@@ -92,8 +123,7 @@ export function WorkflowGraph({
         : Math.max(0, lastStep ? nodes.findIndex((item) => item.history.includes(lastStep)) : 0);
   const node = nodes[selected];
   const wide = width >= 720;
-  const panel = wide && !closed;
-  const canvasWidth = Math.max(1, width - (panel ? 304 : 0));
+  const canvasWidth = Math.max(1, width);
   const { boxes, card, height, links, canvasHeight } = graphLayout(nodes, canvasWidth);
   const measure = (section: HTMLElement | null) => {
     if (!section) return;
@@ -110,39 +140,21 @@ export function WorkflowGraph({
   };
   const jump = (index: number) => {
     setPicked(nodes[index]?.id ?? null);
-    setClosed(false);
+    setOpen(true);
   };
-  const inspect = !!node && !closed && (wide || pickedIndex >= 0);
-  const inspector = inspect && (
-    <NodeInspector
-      key={node.id}
-      node={node}
-      nodes={nodes}
-      jump={jump}
-      close={() => {
-        setClosed(true);
-        buttons.current.get(selected)?.focus({ preventScroll: true });
-      }}
-      openThread={
-        onOpenThread || openRun
-          ? (step) => {
-              if (!wide) setClosed(true);
-              if (onOpenThread && step.threadId)
-                onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
-              else openRun?.(step);
-            }
-          : undefined
-      }
-    />
-  );
+  const inspect = open && pickedIndex >= 0;
+  const close = () => {
+    flushSync(() => setOpen(false));
+    buttons.current.get(selected)?.focus({ preventScroll: true });
+  };
 
   return (
     <section
       ref={measure}
       aria-label={gt`Workflow graph`}
-      className="@container/graph flex min-w-0 flex-col gap-3 text-xs"
+      className="relative isolate flex min-w-0 flex-col gap-3 text-xs"
     >
-      <div className="flex items-center gap-2">
+      <div inert={inspect} className="flex items-center gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <strong className="min-w-0 break-all text-sm">{workflow}</strong>
           {run && <span className="rounded-md bg-muted px-2 py-1">{run.status}</span>}
@@ -167,12 +179,15 @@ export function WorkflowGraph({
         )}
       </div>
       {inline && run && (
-        <div className="break-words text-muted-foreground">
+        <div inert={inspect} className="break-words text-muted-foreground">
           {run.title} · {new Date(run.startedAt).toLocaleString()}
         </div>
       )}
       {source || scheduler?.triggers.length ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border px-3 py-2">
+        <div
+          inert={inspect}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border px-3 py-2"
+        >
           <ClockIcon className="size-3.5" />
           {source && <b className="break-all">{source}</b>}
           <span className="break-words">{scheduler?.triggers.join(" · ")}</span>
@@ -192,7 +207,10 @@ export function WorkflowGraph({
           )}
         </div>
       ) : null}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground">
+      <div
+        inert={inspect}
+        className="flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground"
+      >
         {graph && run && (
           <>
             <span className="flex items-center gap-1.5">
@@ -215,7 +233,7 @@ export function WorkflowGraph({
             className="ms-auto flex items-center gap-2 rounded-md border border-border px-2 py-1.5 text-info-foreground hover:bg-muted"
             onClick={() => {
               setPicked(null);
-              setClosed(false);
+              setOpen(false);
               const button = buttons.current.get(active);
               button?.focus({ preventScroll: true });
               button?.scrollIntoView({ block: "nearest" });
@@ -239,10 +257,11 @@ export function WorkflowGraph({
           <T>No recorded steps yet.</T>
         </p>
       ) : (
-        <div className="flex min-w-0 items-start gap-4">
+        <>
           <ol
+            inert={inspect}
             className={cn(
-              "relative min-w-0 flex-1 rounded-xl [background-image:radial-gradient(color-mix(in_srgb,currentColor_10%,transparent)_1px,transparent_1px)] [background-size:18px_18px]",
+              "relative min-w-0 shrink-0 rounded-xl [background-image:radial-gradient(color-mix(in_srgb,currentColor_10%,transparent)_1px,transparent_1px)] [background-size:18px_18px]",
               (wide || !standalone) &&
                 "max-h-[32rem] overflow-y-auto overscroll-contain [scrollbar-width:none]",
             )}
@@ -400,19 +419,51 @@ export function WorkflowGraph({
               );
             })}
           </ol>
-          {panel
-            ? inspector
-            : inspector && (
-                <dialog
-                  ref={showSheet}
-                  aria-label={gt`Selected step`}
-                  onCancel={() => setClosed(true)}
-                  className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[min(82dvh,calc(100dvh-var(--ios-header,0px)-1rem))] w-full max-w-none overscroll-contain rounded-t-2xl border border-border bg-background text-foreground backdrop:bg-black/50"
-                >
-                  {inspector}
-                </dialog>
-              )}
-        </div>
+          {inspect && (
+            <>
+              <button
+                type="button"
+                aria-hidden="true"
+                tabIndex={-1}
+                onClick={close}
+                className="absolute inset-0 rounded-xl bg-black/50"
+              />
+              <dialog
+                key={node.id}
+                open
+                ref={centerDetails}
+                aria-label={gt`Selected step`}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  close();
+                }}
+                className="absolute inset-x-0 m-auto h-fit w-[calc(100%-1.5rem)] max-w-md overflow-y-auto scroll-pt-11 overscroll-contain rounded-2xl border border-border bg-background px-4 pb-4 text-foreground shadow-lg"
+              >
+                <NodeInspector
+                  node={node}
+                  nodes={nodes}
+                  jump={jump}
+                  close={close}
+                  openThread={
+                    onOpenThread || openRun
+                      ? (step) => {
+                          setOpen(false);
+                          if (onOpenThread && step.threadId)
+                            onOpenThread({
+                              threadId: step.threadId,
+                              environmentId: step.environmentId,
+                            });
+                          else openRun?.(step);
+                        }
+                      : undefined
+                  }
+                />
+              </dialog>
+            </>
+          )}
+        </>
       )}
     </section>
   );
@@ -436,8 +487,8 @@ function NodeInspector({
   const step = node.history.find((item) => item.name === visit) ?? node.history.at(-1);
   const index = nodes.indexOf(node);
   return (
-    <aside className="max-h-[inherit] w-full shrink-0 space-y-3 overflow-y-auto overscroll-contain rounded-xl border border-border p-4 text-xs [overflow-wrap:anywhere] @min-[720px]/graph:max-h-[32rem] @min-[720px]/graph:w-72">
-      <div className="flex items-center justify-between text-muted-foreground">
+    <div className="space-y-3 text-xs [overflow-wrap:anywhere]">
+      <div className="sticky top-0 z-10 flex min-h-11 items-center justify-between bg-background text-muted-foreground">
         <T>Selected step</T>
         <button
           type="button"
@@ -584,6 +635,6 @@ function NodeInspector({
           })}
         </>
       )}
-    </aside>
+    </div>
   );
 }
