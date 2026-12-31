@@ -114,6 +114,9 @@ export function workflowGraphNodes(
   }
   return nodes.map((node) => ({
     ...node,
+    agent: node.history.length
+      ? node.history.some((step) => step.kind === "agent")
+      : node.agent === true,
     current: active && node.history.some((step) => step.status === "running"),
   }));
 }

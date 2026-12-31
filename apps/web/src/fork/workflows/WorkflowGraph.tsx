@@ -10,6 +10,7 @@ import {
   CornerDownRightIcon,
   Maximize2Icon,
   RefreshCcwIcon,
+  SparklesIcon,
   XIcon,
 } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -104,6 +105,8 @@ export function WorkflowGraph({
 }) {
   const inline = standalone || !onOpenThread;
   const gt = useGT();
+  const ai = gt`AI model`;
+  const deterministic = gt`Deterministic`;
   const run = detail?.run;
   const definition = snapshot.workflows.find(
     (item) => item.name === workflow && (!run || item.version === run.version),
@@ -226,6 +229,14 @@ export function WorkflowGraph({
         inert={inspect}
         className="flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground"
       >
+        <span className="flex items-center gap-1.5">
+          <SparklesIcon className="size-3.5 text-purple-500" />
+          {ai}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="size-3 rounded-sm border border-slate-500/60 bg-slate-500/25" />
+          {deterministic}
+        </span>
         {graph && run && (
           <>
             <span className="flex items-center gap-1.5">
@@ -295,45 +306,67 @@ export function WorkflowGraph({
                   style={{ position: "absolute", left: box.x, top: box.y, width: card, height }}
                 >
                   {index === 0 && (
-                    <svg
-                      aria-hidden="true"
-                      className="pointer-events-none absolute overflow-visible"
-                      style={{
-                        left: -box.x,
-                        top: -box.y,
-                        width: canvasWidth,
-                        height: canvasHeight,
-                      }}
-                    >
-                      <defs>
-                        {Object.entries(colors).map(([key, color]) => (
-                          <marker
-                            key={key}
-                            id={`${marker}-${key}`}
-                            viewBox="0 0 10 10"
-                            markerWidth="9"
-                            markerHeight="9"
-                            refX="9"
-                            refY="5"
-                            markerUnits="userSpaceOnUse"
-                            orient="auto"
-                          >
-                            <path d="M0 0L10 5L0 10L2.5 5Z" fill={color} />
-                          </marker>
+                    <>
+                      <svg
+                        aria-hidden="true"
+                        className="pointer-events-none absolute overflow-visible"
+                        style={{
+                          left: -box.x,
+                          top: -box.y,
+                          width: canvasWidth,
+                          height: canvasHeight,
+                        }}
+                      >
+                        <defs>
+                          {Object.entries(colors).map(([key, color]) => (
+                            <marker
+                              key={key}
+                              id={`${marker}-${key}`}
+                              viewBox="0 0 10 10"
+                              markerWidth="9"
+                              markerHeight="9"
+                              refX="9"
+                              refY="5"
+                              markerUnits="userSpaceOnUse"
+                              orient="auto"
+                            >
+                              <path d="M0 0L10 5L0 10L2.5 5Z" fill={color} />
+                            </marker>
+                          ))}
+                        </defs>
+                        {links.map(({ from, to, d, route }) => (
+                          <path
+                            key={`${from}-${to}`}
+                            d={d}
+                            fill="none"
+                            stroke={colors[route]}
+                            strokeWidth={1.7}
+                            strokeDasharray={route === "unused" ? "4 4" : undefined}
+                            markerEnd={`url(#${marker}-${route})`}
+                          />
                         ))}
-                      </defs>
-                      {links.map(({ from, to, d, route }) => (
-                        <path
-                          key={`${from}-${to}`}
-                          d={d}
-                          fill="none"
-                          stroke={colors[route]}
-                          strokeWidth={1.7}
-                          strokeDasharray={route === "unused" ? "4 4" : undefined}
-                          markerEnd={`url(#${marker}-${route})`}
-                        />
-                      ))}
-                    </svg>
+                      </svg>
+                      {links.map(({ from, to, label, x, y, maxWidth }) => {
+                        const text = label || (from === to ? gt`Repeat` : gt`Continue`);
+                        return (
+                          <span
+                            key={`${from}-${to}`}
+                            data-edge={`${from}-${to}`}
+                            aria-hidden="true"
+                            title={text}
+                            className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-background px-0.5 text-center text-[11px] font-medium leading-[13px] text-muted-foreground"
+                            style={{
+                              left: x - box.x,
+                              top: y - box.y,
+                              width: "max-content",
+                              maxWidth,
+                            }}
+                          >
+                            <span className="line-clamp-2 [overflow-wrap:anywhere]">{text}</span>
+                          </span>
+                        );
+                      })}
+                    </>
                   )}
                   <button
                     type="button"
@@ -345,14 +378,24 @@ export function WorkflowGraph({
                     aria-pressed={selected === index}
                     aria-current={item.current ? "step" : undefined}
                     className={cn(
-                      "flex h-full w-full flex-col justify-between gap-1 rounded-xl border border-border bg-muted p-2 text-left hover:border-foreground/70",
+                      "flex h-full w-full flex-col justify-between gap-1 rounded-xl border p-2 text-left hover:border-foreground/70",
+                      item.agent
+                        ? "border-purple-500/60 bg-[color-mix(in_srgb,#a855f7_23%,var(--color-background))]"
+                        : "border-slate-500/50 bg-[color-mix(in_srgb,#64748b_16%,var(--color-background))]",
                       card >= 180 && "p-3",
-                      !status && "border-dashed bg-background",
-                      item.current && "border-info bg-info/15",
-                      selected === index && "inset-ring-2 inset-ring-foreground/85",
+                      !status && "border-dashed",
+                      item.current && "border-2 border-info hover:border-info",
+                      selected === index &&
+                        !item.current &&
+                        "inset-ring-2 inset-ring-foreground/65",
                     )}
                   >
-                    <span className="flex w-full items-start gap-1.5 font-semibold leading-tight">
+                    <span
+                      className={cn(
+                        "flex w-full items-start gap-1.5 font-semibold leading-tight",
+                        card < 145 && "flex-col gap-1",
+                      )}
+                    >
                       <span
                         className={cn(
                           "grid size-5 shrink-0 place-items-center rounded-md bg-foreground/10",
@@ -361,9 +404,23 @@ export function WorkflowGraph({
                       >
                         {index + 1}
                       </span>
-                      <span className="line-clamp-3 [overflow-wrap:anywhere]">{item.label}</span>
+                      <span
+                        className={cn(
+                          "line-clamp-3 [overflow-wrap:anywhere]",
+                          card < 145 && "line-clamp-4 text-[11px]",
+                        )}
+                      >
+                        {item.label}
+                      </span>
                     </span>
                     <span className="flex w-full items-center gap-1 text-2xs text-muted-foreground">
+                      <span className="sr-only">{item.agent ? ai : deterministic}</span>
+                      {item.agent && (
+                        <SparklesIcon
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-purple-500"
+                        />
+                      )}
                       {Icon && (
                         <Icon
                           className={cn(

@@ -17,6 +17,7 @@ const Node = Schema.Struct({
   id: Text,
   label: Text,
   step: Schema.optionalKey(Step),
+  agent: Schema.optionalKey(Schema.Boolean),
   next: Schema.optionalKey(Schema.Array(Edge).check(Schema.isMaxLength(32))),
 });
 

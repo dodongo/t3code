@@ -109,6 +109,82 @@ const snapshot: WorkflowRunsSnapshot = {
   questions: [],
 };
 
+it.each([280, 980])(
+  "labels both directions and distinguishes AI from the current step at %ipx",
+  async (width) => {
+    const nodes = [
+      {
+        id: "check",
+        label: "Check",
+        step: "read-*",
+        next: [
+          { to: "check", label: "Retry" },
+          { to: "reply", label: "New feedback" },
+          { to: "done" },
+        ],
+      },
+      {
+        id: "reply",
+        label: "Reply",
+        step: "reply",
+        agent: true,
+        next: [
+          { to: "check", label: "Work complete" },
+          { to: "done", label: "A" },
+          { to: "done", label: "B" },
+        ],
+      },
+      { id: "done", label: "Done" },
+    ];
+    const ui = (steps: WorkflowStep[]) => (
+      <div style={{ width }}>
+        <WorkflowGraph
+          snapshot={{
+            ...snapshot,
+            workflows: [{ name: "monitor", version: 1, triggers: [], graph: { nodes } }],
+          }}
+          workflow="monitor"
+          detail={{ ...detail, steps }}
+        />
+      </div>
+    );
+    await using screen = await render(ui([]));
+    const list = screen.getByRole("list").element();
+    const [check, reply] = list.querySelectorAll("button");
+    const ai = getComputedStyle(reply!).backgroundColor;
+    expect(ai).not.toBe(getComputedStyle(check!).backgroundColor);
+    expect(reply!.textContent).toContain("AI");
+    const labels = [...list.querySelectorAll("[data-edge]")];
+    expect(labels.map((label) => label.textContent).sort()).toEqual([
+      "A / B",
+      "Continue",
+      "New feedback",
+      "Retry",
+      "Work complete",
+    ]);
+    const cards = [...list.querySelectorAll("button")];
+    for (const [index, label] of labels.entries()) {
+      const box = label.getBoundingClientRect();
+      for (const other of [...cards, ...labels.slice(0, index)]) {
+        const rect = other.getBoundingClientRect();
+        expect(
+          box.bottom <= rect.top ||
+            box.top >= rect.bottom ||
+            box.right <= rect.left ||
+            box.left >= rect.right,
+        ).toBe(true);
+      }
+    }
+    expect(list.scrollWidth).toBe(list.clientWidth);
+    await screen.rerender(
+      ui([step, { ...step, name: "reply", kind: "agent", status: "running", endedAt: null }]),
+    );
+    expect(reply!.getAttribute("aria-current")).toBe("step");
+    expect(getComputedStyle(reply!).backgroundColor).toBe(ai);
+    expect(getComputedStyle(reply!).borderColor).not.toBe(getComputedStyle(check!).borderColor);
+  },
+);
+
 it("shows unvisited paths, follows execution and inspects earlier visits without running anything", async () => {
   const openRun = vi.fn();
   const ui = (steps: WorkflowStep[]) => (
@@ -158,13 +234,13 @@ it("shows unvisited paths, follows execution and inspects earlier visits without
   expect(list.querySelectorAll("path[stroke-dasharray]")).toHaveLength(1);
   expect(list.querySelector('[aria-current="step"]')?.textContent).toContain("Reply");
   expect(screen.getByRole("heading", { name: "Check" }).query()).not.toBeNull();
-  await screen.getByText("New feedback").click();
+  await screen.getByRole("dialog").getByText("New feedback").click();
   await screen.getByText("Open agent thread").click();
   expect(openRun).toHaveBeenCalledWith(agent);
   await screen.getByRole("button", { name: /^2 Reply/ }).click();
-  await screen.getByText("Refresh").click();
-  expect(screen.getByText("Retry", { exact: true }).query()).not.toBeNull();
-  await screen.getByText("New feedback").click();
+  await screen.getByRole("dialog").getByText("Refresh").click();
+  expect(screen.getByRole("dialog").getByText("Retry", { exact: true }).query()).not.toBeNull();
+  await screen.getByRole("dialog").getByText("New feedback").click();
   expect(screen.getByText("Open agent thread").query()).not.toBeNull();
 });
 
@@ -219,7 +295,7 @@ it("reveals newly selected details and jumps back to the current node on phones"
   expect(bounds.top).toBeGreaterThan(top);
   expect(bounds.bottom).toBeLessThan(top + viewport.clientHeight);
   expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
-  await screen.getByText("New feedback").click();
+  await screen.getByRole("dialog").getByText("New feedback").click();
   expect(viewport.scrollTop).toBe(scroll);
   expect(screen.getByRole("dialog").element().scrollTop).toBe(0);
   expect(screen.getByRole("heading", { name: "Reply" }).query()).not.toBeNull();
@@ -389,8 +465,10 @@ it("keeps the current step highlighted while inspecting another step and its ear
   expect(list.querySelector('[aria-pressed="true"]')?.textContent).toContain("Reply");
   expect(list.querySelector('[aria-current="step"]')?.textContent).toContain("Check");
   expect(screen.getByText("2s", { exact: true }).query()).not.toBeNull();
-  expect(screen.getByText("Refresh").element().closest("button")?.textContent).toContain("Pass 1");
-  await screen.getByText("Refresh").click();
+  expect(
+    screen.getByRole("dialog").getByText("Refresh").element().closest("button")?.textContent,
+  ).toContain("Pass 1");
+  await screen.getByRole("dialog").getByText("Refresh").click();
   expect(screen.getByRole("heading", { name: "Check" }).query()).not.toBeNull();
   await screen.getByRole("button", { name: "Close details" }).click();
   expect(screen.getByRole("heading", { name: "Check" }).query()).toBeNull();

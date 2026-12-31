@@ -162,6 +162,17 @@ describe(workflowGraphNodes, () => {
     expect(paths("completed")).toEqual([[], [], [], [], [1]]);
   });
 
+  it("identifies agent steps from recorded history with or without a graph", () => {
+    const agent = step("work-one", { kind: "agent" });
+    const run = detail([agent, step("work-two")]);
+    expect(workflowGraphNodes(undefined, run).map((node) => node.agent)).toEqual([true, false]);
+    expect(workflowGraphNodes(definition, run).map((node) => node.agent)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+
   it("starts at pass one even when the entry is missing or visited late", () => {
     expect(workflowGraphNodes(definition, null).map(({ visits }) => visits)).toEqual([[], [], []]);
     const nodes = workflowGraphNodes(definition, detail([step("work-one"), step("start-one")]));

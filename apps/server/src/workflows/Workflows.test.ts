@@ -1231,8 +1231,14 @@ realTest(it.effect)("publishes optional workflow graphs, including loops", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it("rejects invalid graph metadata at definition time", () => {
+it("keeps agent markers and rejects invalid graph metadata at definition time", () => {
   const node = { id: "a", label: "A" };
+  const definition = workflow(
+    "declared",
+    { version: 1, payload: Schema.Struct({}), graph: { nodes: [{ ...node, agent: true }] } },
+    () => Effect.void,
+  );
+  expect(definition.graph?.nodes[0]?.agent).toBe(true);
   for (const nodes of [
     [],
     [node, node],
