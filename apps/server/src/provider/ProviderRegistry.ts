@@ -41,6 +41,7 @@ import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
+import { makeAutoUpdatePending } from "../fork/pinnedReleases.ts";
 import { makeProviderPins, stackReleaseKey } from "../fork/providerPinCommand.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
@@ -578,6 +579,7 @@ export const layer = Layer.effect(
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const { getSettings } = yield* ServerSettings.ServerSettingsService;
     const pins = yield* makeProviderPins();
+    const autoUpdatePending = yield* makeAutoUpdatePending;
     const updateChecksEnabled = getSettings.pipe(
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
@@ -838,9 +840,10 @@ export const layer = Layer.effect(
         }
       }
 
-      if (command.length) {
+      if (settings !== undefined && command.length) {
+        const isAutoUpdatePending = autoUpdatePending(settings.autoUpdateProviders);
         for (const provider of nextProviders) {
-          yield* pins.refresh(provider, command).pipe(
+          yield* pins.refresh(provider, command, isAutoUpdatePending).pipe(
             Effect.flatMap((changed): Effect.Effect<void> =>
               changed ? Effect.asVoid(upsertProviders([], { persist: false })) : Effect.void,
             ),

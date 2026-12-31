@@ -15,6 +15,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ModelManifest from "../provider/ModelManifest.ts";
+import type { AutoUpdatePending } from "./pinnedReleases.ts";
 
 class StackReleaseError extends Schema.TaggedError<StackReleaseError>()("StackReleaseError", {
   message: Schema.String,
@@ -39,7 +40,10 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
   const path = yield* Path.Path;
   const manifest = yield* ModelManifest.ModelManifest;
   const versions = yield* ProviderLatestVersions.ProviderLatestVersions;
-  const offers = new Map<ServerProvider["driver"], string | null>();
+  const offers = new Map<
+    ServerProvider["driver"],
+    { readonly version: string | null; readonly autoUpdatePending: boolean }
+  >();
   const stackSource = (driver: ServerProvider["driver"], command: ReadonlyArray<string>) => {
     const [program, action, flag] = command;
     const tool = stackTools.get(driver);
@@ -138,6 +142,7 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
     refresh: Effect.fn("refreshStackRelease")(function* (
       provider: ServerProvider,
       command: ReadonlyArray<string>,
+      isAutoUpdatePending: AutoUpdatePending,
     ) {
       if (
         !provider.enabled ||
@@ -150,8 +155,12 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
       const version = yield* versions.cached(stackReleaseKey(provider.driver), lookup, {
         fallbackToStale: true,
       });
-      if (offers.get(provider.driver) === version) return false;
-      offers.set(provider.driver, version);
+      const autoUpdatePending =
+        version !== null && (yield* isAutoUpdatePending(provider.driver, version));
+      const previous = offers.get(provider.driver);
+      if (previous?.version === version && previous.autoUpdatePending === autoUpdatePending)
+        return false;
+      offers.set(provider.driver, { version, autoUpdatePending });
       return true;
     }),
     offer: (provider: ServerProvider, command: ReadonlyArray<string>) => {
@@ -164,19 +173,20 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
           : (advisory?.currentVersion ?? provider.version);
       if (!currentVersion || !stackSource(provider.driver, command))
         return offerPinnedUpdate(provider, command);
-      const latestVersion = offers.get(provider.driver);
+      const offer = offers.get(provider.driver);
       return offerPinnedUpdate(
         {
           ...provider,
           versionAdvisory: createProviderVersionAdvisory({
             driver: provider.driver,
             currentVersion,
-            latestVersion: latestVersion ?? null,
+            latestVersion: offer?.version ?? null,
             checkedAt: provider.checkedAt,
-            checkFailed: latestVersion === null,
+            checkFailed: offer?.version === null,
           }),
         },
         command,
+        offer?.autoUpdatePending,
       );
     },
   };
@@ -228,6 +238,7 @@ export const pinCommandFor = (
 export const offerPinnedUpdate = (
   provider: ServerProvider,
   pinCommand: ReadonlyArray<string>,
+  autoUpdatePending = false,
 ): ServerProvider => {
   const advisory = provider.versionAdvisory;
   if (pinCommand.length === 0 || advisory?.status !== "behind_latest") return provider;
@@ -244,6 +255,7 @@ export const offerPinnedUpdate = (
       canInstallVersion: true,
       updateCommand: pinCommandFor(capabilities, advisory.latestVersion)?.command ?? null,
       message: PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
+      ...(autoUpdatePending ? { autoUpdatePending } : {}),
     },
   };
 };

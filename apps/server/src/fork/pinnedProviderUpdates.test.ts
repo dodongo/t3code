@@ -32,6 +32,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeProviderPins } from "./providerPinCommand.ts";
 import { sweepPinnedProviders } from "./pinnedProviderUpdates.ts";
+import { makeAutoUpdatePending } from "./pinnedReleases.ts";
 
 const provider = (instance: string): ServerProvider => ({
   instanceId: ProviderInstanceId.make(instance),
@@ -59,6 +60,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     onLookup: Effect.void as Effect.Effect<void>,
     releases: new Map<string, string>(),
     exitCode: 0,
+    pinExitCode: 0,
     spawnFails: false,
     refreshSource: undefined as Effect.Effect<void, Error> | undefined,
     failing: new Set<string>(),
@@ -143,7 +145,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
           : Effect.as(state.install, {
               stdout: state.releases.get(args[1] ?? "") ?? "",
               stderr: "",
-              code: ChildProcessSpawner.ExitCode(state.exitCode),
+              code: ChildProcessSpawner.ExitCode(
+                args[0] === "ls-remote" ? state.exitCode : state.exitCode || state.pinExitCode,
+              ),
               timedOut: false,
               stdoutTruncated: false,
               stderrTruncated: false,
@@ -216,7 +220,7 @@ it.effect("offers and pins supported harness releases for all four stacks", () =
         `99.0.0-beta.1\n${latest}\n${version}\n${driver === "antigravity" ? "2.0.0" : ""}\n`,
       );
       const snapshot = { ...provider(driver), enabled: true, installed: true, version };
-      yield* pins.refresh(snapshot, command);
+      yield* pins.refresh(snapshot, command, () => Effect.succeed(false));
       const offered = pins.offer(snapshot, command);
       assert.strictEqual(
         offered.versionAdvisory?.updateCommand,
@@ -244,17 +248,50 @@ it.effect("keeps the last supported offer when a lookup fails but never installs
     const command = ["/bin/custom-tools", "ship", "--provider"];
     const snapshot = { ...provider("codex"), enabled: true, installed: true, version: "0.159.0" };
     state.releases.set("codex", "0.160.0");
-    yield* pins.refresh(snapshot, command);
+    yield* pins.refresh(snapshot, command, () => Effect.succeed(false));
     const initial = pins.offer(snapshot, command);
     assert.strictEqual(initial.versionAdvisory?.latestVersion, "0.160.0");
     yield* (yield* ProviderLatestVersions.ProviderLatestVersions).invalidateAll;
     state.exitCode = 1;
-    yield* pins.refresh(snapshot, command);
+    yield* pins.refresh(snapshot, command, () => Effect.succeed(false));
     const stale = pins.offer(snapshot, command);
     assert.deepStrictEqual(stale.versionAdvisory, initial.versionAdvisory);
     assert.isNull(yield* pins.stackLookup(snapshot.driver, command)!);
     const error = yield* Effect.flip(pins.stackReleases("/bin"));
     assert.include(error.message, "mise exit 1");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("marks an offer pending until its automatic update fails or is overdue", () =>
+  Effect.gen(function* () {
+    const { runner, state, settings, sweep, nextDay } = yield* makeHarness(["codex"]);
+    const pins = yield* makeProviderPins(runner);
+    const command = ["/bin/custom-tools", "ship", "--provider"];
+    yield* settings.updateSettings({ providerPinCommand: command });
+    const autoUpdatePending = yield* makeAutoUpdatePending;
+    const snapshot = { ...provider("codex"), enabled: true, installed: true, version: "0.159.0" };
+    const isPending = Effect.fn(function* (enabled: boolean) {
+      yield* pins.refresh(snapshot, command, autoUpdatePending(enabled));
+      const advisory = pins.offer(snapshot, command).versionAdvisory;
+      assert.strictEqual(advisory?.latestVersion, "0.160.0");
+      assert.isTrue(advisory?.canUpdate);
+      return advisory?.autoUpdatePending === true;
+    });
+    state.releases.set("codex", "0.160.0");
+    assert.isFalse(yield* isPending(false));
+    assert.isTrue(yield* isPending(true));
+    yield* sweep;
+    yield* TestClock.adjust("2 days");
+    assert.isTrue(yield* isPending(true));
+    yield* TestClock.adjust("1 milli");
+    assert.isFalse(yield* isPending(true));
+
+    state.pinExitCode = 1;
+    yield* sweep;
+    assert.isFalse(yield* isPending(true));
+    state.pinExitCode = 0;
+    yield* nextDay;
+    assert.isTrue(yield* isPending(true));
   }).pipe(Effect.provide(layer)),
 );
 

@@ -66,6 +66,17 @@ function updateCandidate(input: Parameters<typeof provider>[0]): ProviderUpdateC
 }
 
 describe("provider update launch notification logic", () => {
+  it("offers no update-all target while the server has an automatic update pending", () => {
+    const claude = provider({ driver: driver("claudeAgent") });
+    const codex = provider({ driver: driver("codex") });
+    const pending: ServerProvider = {
+      ...codex,
+      versionAdvisory: { ...codex.versionAdvisory!, autoUpdatePending: true },
+    };
+    expect(reuseProviderUpdateCandidates(null, [claude, pending])).toEqual([claude]);
+    expect(canUpdateProvider(pending)).toBe(true);
+  });
+
   it("keeps update targets across check-time refreshes until the chosen instance changes", () => {
     const a = provider({ driver: driver("codex"), instanceId: instanceId("codex-a") });
     const b = provider({ driver: driver("codex"), instanceId: instanceId("codex-b") });

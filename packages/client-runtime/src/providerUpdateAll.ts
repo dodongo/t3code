@@ -116,12 +116,17 @@ export function canOneClickUpdateProviderCandidate(
   );
 }
 
-/** What "Update all" updates on one environment: each driver once, where T3 Code can do it itself. */
+/**
+ * What "Update all" updates on one environment: each driver once, where T3 Code can do it itself
+ * and no automatic update is pending.
+ */
 export const providerUpdateTargets = (
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<ProviderUpdateCandidate> =>
-  collectProviderUpdateCandidates(providers).filter((candidate) =>
-    canOneClickUpdateProviderCandidate(candidate, providers),
+  collectProviderUpdateCandidates(providers).filter(
+    (candidate) =>
+      candidate.versionAdvisory.autoUpdatePending !== true &&
+      canOneClickUpdateProviderCandidate(candidate, providers),
   );
 
 export function getProviderUpdatedDescription(providerCount: number, resolve: M): string {

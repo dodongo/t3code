@@ -9,11 +9,8 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { ServerConfig } from "../config.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import {
   acquireMachineLock,
@@ -27,21 +24,18 @@ import {
   PROVIDER_PIN_LOCK_KEY,
   PROVIDER_PIN_TIMEOUT,
 } from "./providerPinCommand.ts";
+import {
+  DAY_MS,
+  encodeReleases,
+  type PinnedRelease,
+  pinnedReleasesPath,
+  readPinnedReleases,
+} from "./pinnedReleases.ts";
 
-const DAY_MS = 86_400_000;
 const MAX_ATTEMPTS = 2;
 const STDERR_DETAIL_LIMIT = 2_000;
 
-const Release = Schema.Struct({
-  version: Schema.String,
-  installAt: Schema.Number,
-  attempts: Schema.Number,
-});
-export type UnsavedReleases = Map<string, typeof Release.Type>;
-const Releases = Schema.fromJsonString(Schema.Record(Schema.String, Release));
-
-const encodeReleases = Schema.encodeEffect(Releases);
-const decodeReleases = Schema.decodeEffect(Releases);
+export type UnsavedReleases = Map<string, PinnedRelease>;
 
 class ProviderPinError extends Schema.TaggedError<ProviderPinError>()("ProviderPinError", {
   message: Schema.String,
@@ -63,16 +57,9 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
   if (program === undefined) return false;
   if (!settings.autoUpdateProviders || !settings.enableProviderUpdateChecks) return true;
 
-  const fileSystem = yield* FileSystem.FileSystem;
-  const filePath = (yield* Path.Path).join(
-    (yield* ServerConfig).stateDir,
-    "provider-pin-releases.json",
-  );
-  const releases = {
-    ...(yield* Effect.gen(function* () {
-      if (!(yield* fileSystem.exists(filePath))) return {};
-      return yield* decodeReleases(yield* fileSystem.readFileString(filePath));
-    }).pipe(
+  const filePath = yield* pinnedReleasesPath;
+  const releases: Record<string, PinnedRelease> = {
+    ...(yield* readPinnedReleases.pipe(
       Effect.catch((error) =>
         Effect.logWarning("Provider pin releases are unreadable; starting over", {
           filePath,
@@ -88,6 +75,14 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       Effect.tap(() => Effect.sync(() => unsaved.clear())),
     ),
   );
+
+  const recordFailure = (driver: ProviderDriverKind) =>
+    Effect.suspend(() => {
+      const attempted = releases[driver];
+      if (attempted === undefined) return Effect.void;
+      releases[driver] = { ...attempted, failed: true };
+      return save;
+    });
 
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
@@ -171,7 +166,12 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         const now = yield* Clock.currentTimeMillis;
         let started = false;
         const result = yield* Effect.gen(function* () {
-          releases[driver] = { ...due, installAt: now + DAY_MS, attempts: due.attempts + 1 };
+          releases[driver] = {
+            ...due,
+            installAt: now + DAY_MS,
+            attempts: due.attempts + 1,
+            failed: false,
+          };
           yield* save;
           // Preparing and saving take time, so work can have started since the last check.
           if (yield* busy) return undefined;
@@ -194,6 +194,9 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
             },
           });
         }).pipe(
+          Effect.tapError(() =>
+            Effect.suspend(() => (started ? recordFailure(driver) : Effect.void)),
+          ),
           // Only a command that starts uses up an attempt, even if this server stops first.
           Effect.onExit(() => {
             if (started) return Effect.void;
@@ -205,11 +208,17 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         if (!result) return;
         const { code, stderr } = result;
         if (code !== 0) {
+          yield* recordFailure(driver);
           return yield* new ProviderPinError({
             message: `${program} exited with ${code}: ${stderr.trim().slice(-STDERR_DETAIL_LIMIT)}`,
           });
         }
-        releases[driver] = { ...due, installAt: now, attempts: MAX_ATTEMPTS };
+        releases[driver] = {
+          ...due,
+          installAt: now,
+          attempts: MAX_ATTEMPTS,
+          failed: false,
+        };
         yield* save;
       }),
       { provider: driver, location: null },
