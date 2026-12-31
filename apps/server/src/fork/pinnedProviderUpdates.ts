@@ -165,6 +165,7 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         // Saved first: installing a pin can restart this server.
         const now = yield* Clock.currentTimeMillis;
         let started = false;
+        let unstarted: PinnedRelease = due;
         const result = yield* Effect.gen(function* () {
           releases[driver] = {
             ...due,
@@ -195,13 +196,17 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
           });
         }).pipe(
           Effect.tapError(() =>
-            Effect.suspend(() => (started ? recordFailure(driver) : Effect.void)),
+            Effect.suspend(() => {
+              if (started) return recordFailure(driver);
+              unstarted = { ...due, failed: true };
+              return Effect.void;
+            }),
           ),
           // Only a command that starts uses up an attempt, even if this server stops first.
           Effect.onExit(() => {
             if (started) return Effect.void;
-            releases[driver] = due;
-            unsaved.set(driver, due);
+            releases[driver] = unstarted;
+            unsaved.set(driver, unstarted);
             return save;
           }),
         );

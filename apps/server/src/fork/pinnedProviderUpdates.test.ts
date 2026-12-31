@@ -130,30 +130,36 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
   } as unknown as ProviderRegistry.ProviderRegistry["Service"];
   const runner = ProcessRunner.ProcessRunner.of({
     run: ({ command, args, onSpawn }) =>
-      Effect.suspend(() => {
-        if (state.spawnFails) return Effect.die(new Error("spawn failed"));
+      Effect.gen(function* () {
+        if (state.spawnFails) {
+          return yield* new ProcessRunner.ProcessSpawnError({
+            command,
+            argumentCount: args.length,
+            cause: new Error("spawn failed"),
+          });
+        }
         onSpawn?.();
         calls.push([command, ...args]);
-        return state.timingOut.has(args.at(-2) ?? "")
-          ? Effect.fail(
-              new ProcessRunner.ProcessTimeoutError({
-                command,
-                argumentCount: args.length,
-                timeoutMs: 1,
-              }),
-            )
-          : Effect.as(state.install, {
-              stdout: state.releases.get(args[1] ?? "") ?? "",
-              stderr: "",
-              code: ChildProcessSpawner.ExitCode(
-                args[0] === "ls-remote" ? state.exitCode : state.exitCode || state.pinExitCode,
-              ),
-              timedOut: false,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-              stdoutInvalidUtf8: false,
-              stderrInvalidUtf8: false,
-            });
+        if (state.timingOut.has(args.at(-2) ?? "")) {
+          return yield* new ProcessRunner.ProcessTimeoutError({
+            command,
+            argumentCount: args.length,
+            timeoutMs: 1,
+          });
+        }
+        yield* state.install;
+        return {
+          stdout: state.releases.get(args[1] ?? "") ?? "",
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(
+            args[0] === "ls-remote" ? state.exitCode : state.exitCode || state.pinExitCode,
+          ),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        };
       }),
   });
   const sweep = sweepPinnedProviders(
@@ -556,12 +562,16 @@ it.effect.each(["fails", "is interrupted"] as const)(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("keeps the attempt when the command cannot start", () =>
+it.effect("keeps the attempt but stops pending when the command cannot start", () =>
   Effect.gen(function* () {
     const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
     yield* sweep;
+    const autoUpdatePending = (yield* makeAutoUpdatePending)(true);
+    const isPending = autoUpdatePending(ProviderDriverKind.make("antigravity"), "1.6.2");
+    assert.isTrue(yield* isPending);
     state.spawnFails = true;
     yield* nextDay;
+    assert.isFalse(yield* isPending);
     yield* nextDay;
     yield* nextDay;
     state.spawnFails = false;
