@@ -506,7 +506,16 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           let count = 0;
           for (const [k, entry] of owners) {
             if (entry.expiresAt <= time) owners.delete(k);
-            else if (entry.caller.threadId === caller.threadId) count++;
+            else if (entry.caller.threadId === caller.threadId) {
+              if (
+                !entry.task &&
+                entry.id === body.taskId &&
+                entry.caller.providerInstanceId === caller.providerInstanceId &&
+                entry.caller.providerSessionId === caller.providerSessionId
+              )
+                owners.delete(k);
+              else count++;
+            }
           }
           if (count >= 64) return 429;
           owners.set(key, {

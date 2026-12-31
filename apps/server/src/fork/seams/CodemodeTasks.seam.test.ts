@@ -442,11 +442,13 @@ it.effect("binds an inline invocation to exactly its own Codemode lease across h
   Effect.gen(function* () {
     const { codemodeTasks, request, post } = yield* setup();
     const prepare = { ...running, status: "prepare", timeoutMs: 60000 };
+    const lost = (yield* request(prepare)).headers["x-t3-codemode-owner"]!;
     const token = (yield* request(prepare)).headers["x-t3-codemode-owner"]!;
     const caller = {
       ...scope,
       thread: { threadId, providerSessionId: "owner", providerInstanceId },
     };
+    expect(codemodeTasks.resolveOwner(lost, caller, 0)).toBeUndefined();
     const owner = codemodeTasks.resolveOwner(token, caller, 0)!;
     expect(owner.runId).toBe(runId);
     expect(owner.state(0)).toBe("inline");
