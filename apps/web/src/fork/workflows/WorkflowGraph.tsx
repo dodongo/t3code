@@ -40,19 +40,19 @@ function revealSelection(item: HTMLLIElement | null) {
 function centerDetails(dialog: HTMLDialogElement | null) {
   const graph = dialog?.parentElement;
   if (!dialog || !graph) return;
-  const containers: HTMLElement[] = [];
-  for (let parent = graph.parentElement; parent; parent = parent.parentElement) {
-    if (getComputedStyle(parent).overflowY !== "visible") containers.push(parent);
-  }
   const position = () => {
     const bounds = graph.getBoundingClientRect();
     const header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
     let top = Math.max(header, bounds.top);
     let bottom = Math.min(window.innerHeight, bounds.bottom);
-    for (const container of containers) {
-      const rect = container.getBoundingClientRect();
-      top = Math.max(top, rect.top);
-      bottom = Math.min(bottom, rect.bottom);
+    for (let parent = graph.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.overflowY !== "visible") {
+        const rect = parent.getBoundingClientRect();
+        top = Math.max(top, rect.top);
+        bottom = Math.min(bottom, rect.bottom);
+      }
+      if (style.position === "fixed") break;
     }
     if (bottom <= top) return;
     dialog.style.top = `${top - bounds.top}px`;
@@ -60,17 +60,30 @@ function centerDetails(dialog: HTMLDialogElement | null) {
     dialog.style.maxHeight = `${Math.max(0, bottom - top - 24)}px`;
   };
   position();
-  dialog.querySelector("button")?.focus({ preventScroll: true });
-  const stop = observeResize([graph, ...containers], position);
+  const containers = [graph];
+  for (let parent = graph.parentElement; parent; parent = parent.parentElement) {
+    if (parent === graph.parentElement || getComputedStyle(parent).overflowY !== "visible")
+      containers.push(parent);
+  }
+  const stop = observeResize(containers, position);
+  const scroll = (event: Event) => {
+    if (
+      event.target === document ||
+      (event.target instanceof Element && event.target.contains(graph))
+    )
+      position();
+  };
   window.addEventListener("resize", position);
-  window.addEventListener("scroll", position);
-  for (const container of containers) container.addEventListener("scroll", position);
+  window.addEventListener("scroll", scroll, true);
   return () => {
     stop();
     window.removeEventListener("resize", position);
-    window.removeEventListener("scroll", position);
-    for (const container of containers) container.removeEventListener("scroll", position);
+    window.removeEventListener("scroll", scroll, true);
   };
+}
+
+function focusClose(button: HTMLButtonElement | null) {
+  button?.focus({ preventScroll: true });
 }
 
 export function WorkflowGraph({
@@ -152,7 +165,10 @@ export function WorkflowGraph({
     <section
       ref={measure}
       aria-label={gt`Workflow graph`}
-      className="relative isolate flex min-w-0 flex-col gap-3 text-xs"
+      className={cn(
+        "relative isolate flex min-w-0 flex-col gap-3 text-xs",
+        inspect && "min-h-[min(28rem,70dvh)]",
+      )}
     >
       <div inert={inspect} className="flex items-center gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -492,6 +508,7 @@ function NodeInspector({
         <T>Selected step</T>
         <button
           type="button"
+          ref={focusClose}
           aria-label={gt`Close details`}
           onClick={close}
           className="-m-3 grid size-11 place-items-center rounded-md hover:text-foreground"

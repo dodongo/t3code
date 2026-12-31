@@ -222,6 +222,62 @@ it("reveals newly selected details and jumps back to the current node on phones"
   expect(current.getBoundingClientRect().bottom).toBeLessThanOrEqual(top + viewport.clientHeight);
 });
 
+it("recenters within a clipped card when a refresh warning moves the graph", async () => {
+  const card = (stale: boolean) => (
+    <div style={{ width: 360, height: 250, overflow: "auto", overflowAnchor: "none" }}>
+      <div>
+        {stale && (
+          <p role="alert" style={{ height: 32 }}>
+            Retrying…
+          </p>
+        )}
+        <WorkflowGraph
+          standalone
+          snapshot={snapshot}
+          workflow="monitor"
+          detail={{ ...detail, steps: [step] }}
+        />
+      </div>
+    </div>
+  );
+  await using screen = await render(card(false));
+  await screen.getByRole("button", { name: /^1 Check/ }).click();
+  const graph = screen.getByRole("region").element();
+  const dialog = screen.getByRole("dialog").element();
+  const bottom = dialog.getBoundingClientRect().bottom;
+  await screen.rerender(card(true));
+  await expect.poll(() => dialog.getBoundingClientRect().bottom).toBeCloseTo(bottom, 0);
+  expect(dialog.getBoundingClientRect().top).toBeGreaterThan(graph.getBoundingClientRect().top);
+  await screen.rerender(card(false));
+  await expect.poll(() => dialog.getBoundingClientRect().bottom).toBeCloseTo(bottom, 0);
+});
+
+it("centers details in the expanded card instead of its inline placeholder", async () => {
+  const card = (expanded: boolean) => (
+    <div style={{ height: 210, overflow: "hidden" }}>
+      <div style={{ position: expanded ? "fixed" : "relative", inset: 0, overflow: "auto" }}>
+        <WorkflowGraph
+          snapshot={snapshot}
+          workflow="monitor"
+          detail={{ ...detail, steps: [{ ...step, detail: "long detail ".repeat(160) }] }}
+        />
+      </div>
+    </div>
+  );
+  await using screen = await render(card(false));
+  await screen.getByRole("button", { name: /^1 Check/ }).click();
+  const graph = screen.getByRole("region").element();
+  const dialog = screen.getByRole("dialog").element();
+  expect(dialog.getBoundingClientRect().height).toBeLessThan(210);
+  await screen.rerender(card(true));
+  await expect.poll(() => dialog.getBoundingClientRect().height).toBeGreaterThan(320);
+  const area = graph.getBoundingClientRect();
+  const box = dialog.getBoundingClientRect();
+  expect(box.top + box.bottom).toBeCloseTo(area.top + area.bottom, 0);
+  await screen.rerender(card(false));
+  await expect.poll(() => dialog.getBoundingClientRect().height).toBeLessThan(210);
+});
+
 it.each([360, 980])("centers details only inside the graph at %ipx", async (width) => {
   const outside = vi.fn();
   await using screen = await render(
@@ -229,7 +285,11 @@ it.each([360, 980])("centers details only inside the graph at %ipx", async (widt
       <button type="button" onClick={outside}>
         Outside graph
       </button>
-      <WorkflowGraph snapshot={snapshot} workflow="monitor" detail={{ ...detail, steps: [step] }} />
+      <WorkflowGraph
+        snapshot={snapshot}
+        workflow="monitor"
+        detail={{ ...detail, steps: [{ ...step, detail: "long detail ".repeat(160) }] }}
+      />
     </div>,
   );
   const graph = screen.getByRole("region").element();
@@ -248,6 +308,7 @@ it.each([360, 980])("centers details only inside the graph at %ipx", async (widt
   const area = graph.getBoundingClientRect();
   expect(box.width).toBeLessThan(area.width);
   expect(box.height).toBeLessThan(area.height);
+  expect(box.height).toBeGreaterThan(320);
   expect(box.left + box.right).toBeCloseTo(area.left + area.right, 0);
   expect(box.top + box.bottom).toBeCloseTo(area.top + area.bottom, 0);
   expect(document.activeElement).toBe(
