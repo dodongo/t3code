@@ -5,12 +5,12 @@ import type {
 } from "@t3tools/contracts/workflow";
 import {
   ArrowRightIcon,
+  BotIcon,
   CheckIcon,
   ClockIcon,
   CornerDownRightIcon,
   Maximize2Icon,
   RefreshCcwIcon,
-  SparklesIcon,
   XIcon,
 } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -230,11 +230,11 @@ export function WorkflowGraph({
         className="flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground"
       >
         <span className="flex items-center gap-1.5">
-          <SparklesIcon className="size-3.5 text-purple-500" />
+          <BotIcon className="size-4 text-workflow-agent" />
           {ai}
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="size-3 rounded-sm border border-slate-500/60 bg-slate-500/25" />
+          <span className="size-3 rounded-sm border border-workflow-program/60 bg-workflow-program/25" />
           {deterministic}
         </span>
         {graph && run && (
@@ -353,8 +353,7 @@ export function WorkflowGraph({
                             key={`${from}-${to}`}
                             data-edge={`${from}-${to}`}
                             aria-hidden="true"
-                            title={text}
-                            className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-background px-0.5 text-center text-[11px] font-medium leading-[13px] text-muted-foreground"
+                            className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-background px-0.5 text-center text-2xs font-medium leading-3.25 text-muted-foreground"
                             style={{
                               left: x - box.x,
                               top: y - box.y,
@@ -380,8 +379,8 @@ export function WorkflowGraph({
                     className={cn(
                       "flex h-full w-full flex-col justify-between gap-1 rounded-xl border p-2 text-left hover:border-foreground/70",
                       item.agent
-                        ? "border-purple-500/60 bg-[color-mix(in_srgb,#a855f7_23%,var(--color-background))]"
-                        : "border-slate-500/50 bg-[color-mix(in_srgb,#64748b_16%,var(--color-background))]",
+                        ? "border-workflow-agent/60 bg-workflow-agent-surface"
+                        : "border-workflow-program/50 bg-workflow-program-surface",
                       card >= 180 && "p-3",
                       !status && "border-dashed",
                       item.current && "border-2 border-info hover:border-info",
@@ -407,7 +406,7 @@ export function WorkflowGraph({
                       <span
                         className={cn(
                           "line-clamp-3 [overflow-wrap:anywhere]",
-                          card < 145 && "line-clamp-4 text-[11px]",
+                          card < 145 && "line-clamp-4 text-2xs",
                         )}
                       >
                         {item.label}
@@ -416,9 +415,9 @@ export function WorkflowGraph({
                     <span className="flex w-full items-center gap-1 text-2xs text-muted-foreground">
                       <span className="sr-only">{item.agent ? ai : deterministic}</span>
                       {item.agent && (
-                        <SparklesIcon
+                        <BotIcon
                           aria-hidden="true"
-                          className="size-3.5 shrink-0 text-purple-500"
+                          className="size-4 shrink-0 text-workflow-agent"
                         />
                       )}
                       {Icon && (

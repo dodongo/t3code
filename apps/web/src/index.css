@@ -322,6 +322,18 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-code: var(--code-background);
   --color-foreground: var(--contrast-foreground);
   --color-background: var(--background);
+  --color-workflow-agent: #a855f7;
+  --color-workflow-program: #64748b;
+  --color-workflow-agent-surface: color-mix(
+    in srgb,
+    var(--color-workflow-agent) 23%,
+    var(--background)
+  );
+  --color-workflow-program-surface: color-mix(
+    in srgb,
+    var(--color-workflow-program) 16%,
+    var(--background)
+  );
   --color-message: var(--message-surface);
   --color-message-foreground: var(--contrast-message-foreground);
   --color-message-action: var(--message-action);

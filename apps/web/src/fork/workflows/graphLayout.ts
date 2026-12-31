@@ -51,7 +51,7 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
   const loops = new Set(
     links.filter(({ from, to }) => from === to).map(({ from }) => rowOf.get(from)!),
   );
-  rows.forEach((row, r) => {
+  rows.forEach((row) => {
     const offset = (width - card * row.length - gap * (row.length - 1)) / 2;
     row.forEach((index, col) => boxes.set(index, { x: offset + col * (card + gap), y: 0 }));
   });

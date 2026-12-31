@@ -5,6 +5,10 @@
   --text-2xs--line-height: calc(1 / 0.6875);
   --color-success: #067e79;
   --color-background: Canvas;
+  --color-workflow-agent: #a855f7;
+  --color-workflow-program: #64748b;
+  --color-workflow-agent-surface: color-mix(in srgb, var(--color-workflow-agent) 23%, Canvas);
+  --color-workflow-program-surface: color-mix(in srgb, var(--color-workflow-program) 16%, Canvas);
   --color-foreground: CanvasText;
   --color-muted: color-mix(in srgb, CanvasText 8%, Canvas);
   --color-muted-foreground: color-mix(in srgb, CanvasText 72%, Canvas);
