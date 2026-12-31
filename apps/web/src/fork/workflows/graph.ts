@@ -24,7 +24,6 @@ export interface GraphNode extends Node {
   readonly current: boolean;
   readonly visits: number[];
   readonly paths: { to: number; label?: string; passes: number[] }[];
-  readonly latestPass: number;
 }
 
 export function workflowGraphNodes(
@@ -45,7 +44,6 @@ export function workflowGraphNodes(
       const index = indices.get(to);
       return index === undefined ? [] : [{ ...edge, to: index, passes: [] }];
     }),
-    latestPass: 1,
     current: false,
   }));
   const exact = new Map(nodes.map((node) => [node.step, node]));
@@ -107,7 +105,6 @@ export function workflowGraphNodes(
         history: [step],
         visits: [pass],
         paths: [],
-        latestPass: 1,
         current: false,
       });
     }
@@ -117,7 +114,6 @@ export function workflowGraphNodes(
   }
   return nodes.map((node) => ({
     ...node,
-    latestPass: pass,
     current: active && node.history.some((step) => step.status === "running"),
   }));
 }

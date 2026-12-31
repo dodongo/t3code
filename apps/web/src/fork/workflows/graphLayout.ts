@@ -57,8 +57,7 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     return [...new Map(node.paths.map((path) => [path.to, path])).values()].map(
       ({ to, passes }) => {
         const b = boxes.get(to)!;
-        const route: "unused" | "latest" | "earlier" =
-          passes.length === 0 ? "unused" : passes.at(-1) === node.latestPass ? "latest" : "earlier";
+        const route: "unused" | "taken" = passes.length === 0 ? "unused" : "taken";
         const sign = Math.sign(b.x - a.x);
         const vertical = Math.sign(b.row - a.row);
         const both = nodes[to]?.paths.some((path) => path.to === from);
@@ -92,7 +91,7 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
       },
     );
   });
-  const order = { unused: 0, earlier: 1, latest: 2 };
+  const order = { unused: 0, taken: 1 };
   links.sort((a, b) => order[a.route] - order[b.route]);
   return {
     boxes,

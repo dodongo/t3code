@@ -78,12 +78,10 @@ describe(workflowGraphNodes, () => {
       running,
     ];
     const nodes = workflowGraphNodes(definition, detail(steps));
-    expect(
-      nodes.map(({ id, visits, latestPass, current }) => ({ id, visits, latestPass, current })),
-    ).toEqual([
-      { id: "declared:start", visits: [1, 2, 3], latestPass: 3, current: false },
-      { id: "declared:work", visits: [1, 1, 2, 3], latestPass: 3, current: true },
-      { id: "declared:done", visits: [], latestPass: 3, current: false },
+    expect(nodes.map(({ id, visits, current }) => ({ id, visits, current }))).toEqual([
+      { id: "declared:start", visits: [1, 2, 3], current: false },
+      { id: "declared:work", visits: [1, 1, 2, 3], current: true },
+      { id: "declared:done", visits: [], current: false },
     ]);
     expect(nodes[1]?.history).toEqual([work, steps[2], steps[4], running]);
     expect(nodes.map(({ paths }) => paths)).toEqual([
@@ -135,7 +133,6 @@ describe(workflowGraphNodes, () => {
     expect(nodes[3]).toMatchObject({
       id: "observed:unknown",
       visits: [2],
-      latestPass: 2,
       paths: [],
     });
     expect(nodes.flatMap(({ paths }) => paths)).toEqual([
@@ -166,18 +163,10 @@ describe(workflowGraphNodes, () => {
   });
 
   it("starts at pass one even when the entry is missing or visited late", () => {
-    expect(workflowGraphNodes(definition, null).map(({ latestPass }) => latestPass)).toEqual([
-      1, 1, 1,
-    ]);
+    expect(workflowGraphNodes(definition, null).map(({ visits }) => visits)).toEqual([[], [], []]);
     const nodes = workflowGraphNodes(definition, detail([step("work-one"), step("start-one")]));
     expect(nodes.map(({ visits }) => visits)).toEqual([[1], [1], []]);
-    expect(
-      workflowGraphNodes(undefined, detail([step("start-one"), step("start-one")])).map(
-        ({ visits, latestPass }) => ({ visits, latestPass }),
-      ),
-    ).toEqual([
-      { visits: [1], latestPass: 1 },
-      { visits: [1], latestPass: 1 },
-    ]);
+    const observed = workflowGraphNodes(undefined, detail([step("start-one"), step("start-one")]));
+    expect(observed.map(({ visits }) => visits)).toEqual([[1], [1]]);
   });
 });

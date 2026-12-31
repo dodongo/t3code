@@ -23,7 +23,7 @@ import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/cn";
 import { type GraphNode, workflowGraphNodes } from "./graph";
 
-const colors = { latest: "#388fff", earlier: "#299e9b", unused: "#808690" };
+const colors = { taken: "#299e9b", unused: "#808690" };
 function revealSelection(item: HTMLLIElement | null) {
   const list = item?.parentElement;
   if (!item || !list) return;
@@ -229,12 +229,8 @@ export function WorkflowGraph({
         {graph && run && (
           <>
             <span className="flex items-center gap-1.5">
-              <span className="w-5 rounded border-t-4 border-info" />
-              <T>Latest pass</T>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-5 border-t-2" style={{ borderColor: colors.earlier }} />
-              <T>Earlier passes</T>
+              <span className="w-5 border-t-2" style={{ borderColor: colors.taken }} />
+              <T>Paths taken</T>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-5 border-t border-dashed border-current" />
@@ -332,7 +328,7 @@ export function WorkflowGraph({
                           d={d}
                           fill="none"
                           stroke={colors[route]}
-                          strokeWidth={route === "latest" ? 3 : 1.7}
+                          strokeWidth={1.7}
                           strokeDasharray={route === "unused" ? "4 4" : undefined}
                           markerEnd={`url(#${marker}-${route})`}
                         />
@@ -606,12 +602,7 @@ function NodeInspector({
                   <span className="block font-medium">{nodes[to]?.label}</span>
                   {label && <span className="block text-muted-foreground">{label}</span>}
                   {passes.length > 0 && (
-                    <span
-                      className="block"
-                      style={{
-                        color: passes.at(-1) === node.latestPass ? colors.latest : colors.earlier,
-                      }}
-                    >
+                    <span className="block" style={{ color: colors.taken }}>
                       {passes.length <= 3
                         ? passes.map((pass) => gt`Pass ${{ pass }}`).join(", ")
                         : gt`${{ count: passes.length }} passes · Last: ${{ pass: passes.at(-1) }}`}

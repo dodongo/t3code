@@ -148,6 +148,15 @@ it("shows unvisited paths, follows execution and inspects earlier visits without
     threadId: "thread",
   } satisfies WorkflowStep;
   await screen.rerender(ui([step, { ...step, name: "read-2" }, agent]));
+  const list = screen.getByRole("list").element();
+  const taken = list.querySelectorAll("path[stroke]:not([stroke-dasharray])");
+  expect(taken).toHaveLength(2);
+  const swatch = screen.getByText("Paths taken").element().querySelector("span")!;
+  for (const path of taken) {
+    expect(getComputedStyle(path).stroke).toBe(getComputedStyle(swatch).borderTopColor);
+  }
+  expect(list.querySelectorAll("path[stroke-dasharray]")).toHaveLength(1);
+  expect(list.querySelector('[aria-current="step"]')?.textContent).toContain("Reply");
   expect(screen.getByRole("heading", { name: "Check" }).query()).not.toBeNull();
   await screen.getByText("New feedback").click();
   await screen.getByText("Open agent thread").click();
@@ -350,7 +359,7 @@ it("dismisses narrow step details before switching to an agent thread", async ()
   expect(screen.getByRole("dialog").query()).toBeNull();
 });
 
-it("keeps the live path highlighted while inspecting another step and its earlier visits", async () => {
+it("keeps the current step highlighted while inspecting another step and its earlier visits", async () => {
   const ui = (width: number) => (
     <div style={{ width }}>
       <WorkflowGraph
@@ -381,14 +390,6 @@ it("keeps the live path highlighted while inspecting another step and its earlie
   expect(list.querySelector('[aria-current="step"]')?.textContent).toContain("Check");
   expect(screen.getByText("2s", { exact: true }).query()).not.toBeNull();
   expect(screen.getByText("Refresh").element().closest("button")?.textContent).toContain("Pass 1");
-  const earlier = screen.getByText("Earlier passes").element().querySelector("span");
-  expect(earlier).not.toBeNull();
-  expect(
-    Array.from(
-      screen.container.querySelectorAll("path[stroke]"),
-      (path) => getComputedStyle(path).stroke,
-    ),
-  ).toContain(getComputedStyle(earlier!).borderTopColor);
   await screen.getByText("Refresh").click();
   expect(screen.getByRole("heading", { name: "Check" }).query()).not.toBeNull();
   await screen.getByRole("button", { name: "Close details" }).click();
