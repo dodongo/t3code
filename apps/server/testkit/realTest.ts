@@ -1,4 +1,4 @@
-import type { TestOptions } from "vitest";
+import type { TestOptions } from "vite-plus/test";
 
 /**
  * Tags a test that needs a real process, port, clock, browser or on-disk database, so it runs after

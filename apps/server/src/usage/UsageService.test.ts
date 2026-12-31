@@ -759,8 +759,7 @@ describe("UsageService", () => {
         assert.strictEqual(updated?.hour.costUsd, 7);
       }).pipe(
         DateTime.withCurrentZoneNamed("America/New_York"),
-        Effect.provide(layerPrintingSpawner),
-        Effect.provide(
+        Effect.provide([
           layerService({
             prefix: "usage-budget",
             home,
@@ -770,7 +769,8 @@ describe("UsageService", () => {
               "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
             },
           }),
-        ),
+          layerPrintingSpawner,
+        ]),
       );
     }),
   );
@@ -808,8 +808,7 @@ describe("UsageService", () => {
         assert.strictEqual(scans, 0);
       }).pipe(
         DateTime.withCurrentZoneNamed("UTC"),
-        Effect.provide(layerPrintingSpawner),
-        Effect.provide(
+        Effect.provide([
           layerService({
             prefix: "usage-budget-polls",
             home,
@@ -818,7 +817,8 @@ describe("UsageService", () => {
               "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
             },
           }),
-        ),
+          layerPrintingSpawner,
+        ]),
       );
     }),
   );

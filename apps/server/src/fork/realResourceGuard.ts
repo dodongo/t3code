@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Watches the Node APIs that reach real resources.
+// oxlint-disable effecttsgo/global-timers -- Watches the Node APIs that reach real resources.
 import * as NodeModule from "node:module";
 
 import * as Fiber from "effect/Fiber";

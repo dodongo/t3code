@@ -256,7 +256,7 @@ describe("makeProfileCooldownHooks", () => {
 
   it.effect("waits for an active retry and blocks again after another limit", () =>
     Effect.gen(function* () {
-      const check = (hooks: ForkHooks["Service"]) => hooks.profileUnavailable(selection);
+      const check = (hooks: CooldownHooks) => hooks.profileUnavailable(selection);
       expect(yield* withHooks([failed(5, limit)], 80, check, 41)).toContain("A newer run");
       expect(yield* withHooks([failed(41, limit), failed(5, limit)], 80, check)).toContain(
         limit.resetAt,

@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Uses the real Node APIs the guard watches.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -40,6 +41,7 @@ it(
       const server = NodeNet.createServer();
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       await new Promise((resolve) => server.close(resolve));
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the guard under test measures real timers
       await new Promise((resolve) => setTimeout(resolve, 5));
 
       expect(use.resources).toEqual(

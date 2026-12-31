@@ -13,5 +13,45 @@
     "file": "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
     "test": "stays at the end when a shorter question reveals an unmeasured earlier reply",
     "reason": "Intermittent in Chromium: the scroll listener recorded a 952px shortfall despite the final position being pinned. Passed on three subsequent runs."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "counts Copilot calls once across forks and prices tokens independently of premium requests",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads GitHub Copilot."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "reads Muse inference history once, persists appended usage, and reprices unknown models",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads Muse."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "returns other providers' usage while Muse home discovery is still pending",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads Muse."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "propagates the default cutoff and restores the Cursor account cache after a restart",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads Cursor."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "propagates the unlimited cutoff and restores the Cursor account cache after a restart",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads Cursor."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "reads the Cursor account of an API key or T3 sign-in instead of a CLI login",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads Cursor."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "does not restore saved Cursor usage after the API key becomes an unresolved secret",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads Cursor."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "includes OpenCode history but does not substitute desktop usage for an unavailable Cursor account",
+    "reason": "The fork offers only Agent Stack providers, so usage never reads OpenCode and Cursor."
   }
 ]

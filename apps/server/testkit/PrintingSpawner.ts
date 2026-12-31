@@ -21,7 +21,7 @@ export const layerPrintingSpawner = Layer.succeed(
       return Effect.fail(
         PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
       );
-    const [stdout = "", stderr = "", exitCode] = command.args;
+    const [stdout = "", stderr = "", exitCode] = command.args.map(String);
     const code = ChildProcessSpawner.ExitCode(Number(exitCode));
     const output = Stream.encodeText(Stream.make(stdout));
     const errors = Stream.encodeText(Stream.make(stderr));
