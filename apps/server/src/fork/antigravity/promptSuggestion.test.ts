@@ -12,6 +12,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { realTest } from "../../../testkit/realTest.ts";
 import { makeAntigravityPromptSampler } from "./promptSuggestion.ts";
 
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
@@ -77,7 +78,7 @@ const makeHarness = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("makeAntigravityPromptSampler", (it) => {
-  it.effect.skipIf(windowsHost)(
+  realTest(it.effect.skipIf(windowsHost))(
     "stops a running prediction before deleting every conversation when the session closes",
     () =>
       Effect.gen(function* () {
@@ -94,38 +95,42 @@ it.layer(NodeServices.layer)("makeAntigravityPromptSampler", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)("starts over after a newer turn interrupts a prediction", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness;
-      yield* h.sample("thread", "a");
-      const running = yield* h.sample("thread", "a", "block").pipe(Effect.forkIn(h.session));
-      yield* Deferred.await(h.blocked);
-      expect(h.launches[1]).toMatchObject({ cwd: h.launches[0]!.cwd, args: ["conversation-1"] });
+  realTest(it.effect.skipIf(windowsHost))(
+    "starts over after a newer turn interrupts a prediction",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness;
+        yield* h.sample("thread", "a");
+        const running = yield* h.sample("thread", "a", "block").pipe(Effect.forkIn(h.session));
+        yield* Deferred.await(h.blocked);
+        expect(h.launches[1]).toMatchObject({ cwd: h.launches[0]!.cwd, args: ["conversation-1"] });
 
-      yield* Fiber.interrupt(running);
+        yield* Fiber.interrupt(running);
 
-      yield* h.assertRemoved(h.launches[1]!);
-      expect(yield* h.sample("thread", "a", "b")).toBe("Run the tests");
-      expect(h.launches[2]!.args).toEqual([]);
-      expect(h.launches[2]!.cwd).not.toBe(h.launches[0]!.cwd);
-    }),
+        yield* h.assertRemoved(h.launches[1]!);
+        expect(yield* h.sample("thread", "a", "b")).toBe("Run the tests");
+        expect(h.launches[2]!.args).toEqual([]);
+        expect(h.launches[2]!.cwd).not.toBe(h.launches[0]!.cwd);
+      }),
   );
 
-  it.effect.skipIf(windowsHost)("gives a prediction two minutes before starting over", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness;
-      yield* h.sample("thread", "a");
-      const running = yield* h
-        .sample("thread", "a", "block")
-        .pipe(Effect.exit, Effect.forkIn(h.session));
-      yield* Deferred.await(h.blocked);
+  realTest(it.effect.skipIf(windowsHost))(
+    "gives a prediction two minutes before starting over",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness;
+        yield* h.sample("thread", "a");
+        const running = yield* h
+          .sample("thread", "a", "block")
+          .pipe(Effect.exit, Effect.forkIn(h.session));
+        yield* Deferred.await(h.blocked);
 
-      yield* TestClock.adjust("119 seconds");
-      yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("119 seconds");
+        yield* TestClock.adjust("1 second");
 
-      expect(Exit.isFailure(yield* Fiber.join(running))).toBe(true);
-      expect(h.launches[1]!.stoppedAt).toBe(120_000);
-      yield* h.assertRemoved(h.launches[1]!);
-    }),
+        expect(Exit.isFailure(yield* Fiber.join(running))).toBe(true);
+        expect(h.launches[1]!.stoppedAt).toBe(120_000);
+        yield* h.assertRemoved(h.launches[1]!);
+      }),
   );
 });

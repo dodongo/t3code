@@ -16,7 +16,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ServerSettingsModule from "../../serverSettings.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
@@ -27,7 +27,7 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ManagedPolicy.layerTest(policy)),
-    Layer.provideMerge(Layer.fresh(freshDatabase)),
+    Layer.provideMerge(Layer.fresh(Sqlite.layerMemory)),
     Layer.provideMerge(
       Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-fork-settings-test-" })),
     ),

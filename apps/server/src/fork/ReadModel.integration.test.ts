@@ -9,7 +9,7 @@ import { expect, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import * as Maintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { ForkReadModel } from "./ReadModel.ts";
-import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 
 it.effect(
   "ForkReadModel: reads a profile's newest runs on one provider instance with each failed run's last provider failure",
@@ -115,7 +115,7 @@ it.effect(
       Effect.provide(
         ForkReadModel.layer.pipe(
           Layer.provide(NodeCrypto.layerDigest),
-          Layer.provideMerge(freshDatabase),
+          Layer.provideMerge(Sqlite.layerMemory),
         ),
       ),
     ),
@@ -173,7 +173,7 @@ it.effect(
       Effect.provide(
         Layer.merge(ForkReadModel.layer, Maintenance.layer).pipe(
           Layer.provide(NodeCrypto.layerDigest),
-          Layer.provideMerge(freshDatabase),
+          Layer.provideMerge(Sqlite.layerMemory),
         ),
       ),
     ),

@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
+import { realTest } from "../../testkit/realTest.ts";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
@@ -1203,7 +1204,7 @@ const status =
   (run: WorkflowRun) =>
     statuses.includes(run.status);
 
-it.effect("publishes optional workflow graphs, including loops", () =>
+realTest(it.effect)("publishes optional workflow graphs, including loops", () =>
   Effect.gen(function* () {
     const graph = {
       triggeredBy: "parent",

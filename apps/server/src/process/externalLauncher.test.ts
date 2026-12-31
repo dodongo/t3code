@@ -21,6 +21,7 @@ import { EDITORS } from "@t3tools/contracts/editor";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { realTest } from "../../testkit/realTest.ts";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
@@ -1264,31 +1265,33 @@ const withSystemBin = (path: Path.Path, systemBin: string): Path.Path => ({
     ),
 });
 
-it.effect.skipIf(windowsHost)("offers xed as Xcode only on a Mac where Xcode answers", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-xed-" });
-    const xed = path.join(bin, "xed");
-    const editor = EDITORS.find((editor) => editor.id === "xcode")!;
-    const resolveOn = (platform: NodeJS.Platform, directory = bin) =>
-      resolveEditorCommand(editor, { PATH: directory }).pipe(
-        Effect.provideService(HostProcess.Platform, platform),
+realTest(it.effect.skipIf(windowsHost))(
+  "offers xed as Xcode only on a Mac where Xcode answers",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-xed-" });
+      const xed = path.join(bin, "xed");
+      const editor = EDITORS.find((editor) => editor.id === "xcode")!;
+      const resolveOn = (platform: NodeJS.Platform, directory = bin) =>
+        resolveEditorCommand(editor, { PATH: directory }).pipe(
+          Effect.provideService(HostProcess.Platform, platform),
+        );
+      const emptyBin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-missing-" });
+      assert.deepEqual(yield* resolveOn("darwin", emptyBin), Option.none());
+
+      yield* fs.writeFileString(xed, "#!/bin/sh\necho 'xed version 27.1'\n");
+      yield* fs.chmod(xed, 0o755);
+      assert.deepEqual(yield* resolveOn("darwin"), Option.some({ command: xed, baseArgs: [] }));
+      assert.deepEqual(yield* resolveOn("linux"), Option.none());
+
+      yield* fs.writeFileString(
+        xed,
+        "#!/bin/sh\necho \"xcode-select: error: tool 'xed' requires Xcode\" >&2\nexit 1\n",
       );
-    const emptyBin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-missing-" });
-    assert.deepEqual(yield* resolveOn("darwin", emptyBin), Option.none());
-
-    yield* fs.writeFileString(xed, "#!/bin/sh\necho 'xed version 27.1'\n");
-    yield* fs.chmod(xed, 0o755);
-    assert.deepEqual(yield* resolveOn("darwin"), Option.some({ command: xed, baseArgs: [] }));
-    assert.deepEqual(yield* resolveOn("linux"), Option.none());
-
-    yield* fs.writeFileString(
-      xed,
-      "#!/bin/sh\necho \"xcode-select: error: tool 'xed' requires Xcode\" >&2\nexit 1\n",
-    );
-    assert.deepEqual(yield* resolveOn("darwin"), Option.none());
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      assert.deepEqual(yield* resolveOn("darwin"), Option.none());
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.skipIf(windowsHost)("hides Xcode when xed does not answer in time", () =>

@@ -481,6 +481,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
       }
     });
 
+  const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
   let lastSpawn: ReturnType<FakePi["lastSpawn"]> = {
     args: [],
     env: {},
@@ -495,7 +496,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
       }
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(FAKE_PID),
-        exitCode: Effect.never,
+        exitCode: Deferred.await(exited),
         exitStatus: Effect.never,
         isRunning: Effect.succeed(true),
         kill: () => Effect.void,
@@ -621,7 +622,10 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
     setClearQueue: (result) => {
       clearQueue = result;
     },
-    closeStdout: Queue.end(stdout),
+    closeStdout: Queue.end(stdout).pipe(
+      Effect.andThen(Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0))),
+      Effect.asVoid,
+    ),
     lastSpawn: () => lastSpawn,
   } satisfies FakePi;
 });

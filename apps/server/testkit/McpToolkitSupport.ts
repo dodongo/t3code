@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { freshDatabase } from "./FreshDatabase.ts";
+import * as Sqlite from "../src/persistence/Sqlite.ts";
 import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
@@ -199,7 +199,7 @@ export const makeMcpTestBaseLayer = (options?: {
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
     prefix: options?.prefix ?? "t3-mcp-test-",
   }).pipe(Layer.provide(NodeServices.layer));
-  const layerDatabase = options?.databaseLayer ?? freshDatabase;
+  const layerDatabase = options?.databaseLayer ?? Sqlite.layerMemory;
   const layerAdapters = options?.adapterRegistry ?? ProviderAdapterRegistry.layerFromAdapters([]);
   const layerStores = Layer.mergeAll(
     EventStore.layer,

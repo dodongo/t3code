@@ -24,6 +24,7 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { realTest } from "../../testkit/realTest.ts";
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
 import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
@@ -732,10 +733,12 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
   ),
 );
 
-it.live.each([
-  { name: "off", refusal: "worktrees off" },
-  { name: "on or unset", refusal: undefined },
-])(
+realTest(
+  it.live.each([
+    { name: "off", refusal: "worktrees off" },
+    { name: "on or unset", refusal: undefined },
+  ]),
+)(
   "runs an approved layout create command only while T3 worktrees are allowed ($name)",
   ({ refusal }) =>
     withState(
@@ -778,7 +781,7 @@ it.live.each([
     ),
 );
 
-it.live("refuses to add a repository to a task folder while T3 worktrees are off", () => {
+realTest(it.live)("refuses to add a repository to a task folder while T3 worktrees are off", () => {
   let refusal: string | undefined;
   return withState(
     (state) =>

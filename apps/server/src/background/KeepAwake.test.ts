@@ -22,6 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FfiRs from "ffi-rs";
+import { realTest } from "../../testkit/realTest.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -37,7 +38,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as ChildProcess from "effect/process/ChildProcess";
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+realTest(it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32"))(
   "uses mounted PowerShell on WSL and falls back to PATH when the mount cannot execute",
   () =>
     Effect.gen(function* () {

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { realTest } from "../../../testkit/realTest.ts";
 import * as ServerConfig from "../../config.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 
@@ -57,7 +58,7 @@ const initRepoWithCommit = (cwd: string) =>
   });
 
 it.layer(layerTest)((it) => {
-  it.effect(
+  realTest(it.effect)(
     "counts nested edits but not gitlink moves when the parent has no untracked files",
     () =>
       Effect.gen(function* () {
@@ -153,7 +154,7 @@ const layerFixture = Layer.effect(
 it.layer(layerFixture.pipe(Layer.provideMerge(layerTest)))(
   "nested review production wiring",
   (it) => {
-    it.effect(
+    realTest(it.effect)(
       "expands uncommitted files across tracked gitlinks, nested repos, and worktrees",
       () =>
         Effect.gen(function* () {
@@ -213,72 +214,77 @@ it.layer(layerFixture.pipe(Layer.provideMerge(layerTest)))(
         }),
     );
 
-    it.effect("reads metadata and single nested files, including an aliased worktree", () =>
-      Effect.gen(function* () {
-        const { cwd } = yield* NestedReviewFixture;
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const metadataPreview = yield* driver.getReviewDiffPreview({
-          cwd,
-          metadataOnly: true,
-          sourceKind: "branch-range",
-        });
-        const metadataSource = metadataPreview.sources[0]!;
-        assert.strictEqual(metadataSource.patchesDeferred, true);
-        assert.strictEqual(metadataSource.diff, "");
-        assert.strictEqual(metadataSource.files?.length, 7);
-
-        const singleNestedFile = yield* driver.getReviewDiffPreview({
-          cwd,
-          file: {
-            path: "repos/app/README.md",
-            previousPath: null,
+    realTest(it.effect)(
+      "reads metadata and single nested files, including an aliased worktree",
+      () =>
+        Effect.gen(function* () {
+          const { cwd } = yield* NestedReviewFixture;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const metadataPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            metadataOnly: true,
             sourceKind: "branch-range",
-          },
-        });
-        const singleSource = singleNestedFile.sources.find(
-          (entry) => entry.kind === "branch-range",
-        )!;
-        assert.deepStrictEqual(singleSource.files, [
-          {
-            path: "repos/app/README.md",
-            previousPath: null,
-            changeType: "change",
-            additions: 1,
-            deletions: 1,
-          },
-        ]);
-        assert.include(singleSource.diff, "diff --git a/repos/app/README.md b/repos/app/README.md");
-        assert.include(singleSource.diff, "+# edited in nested repo");
+          });
+          const metadataSource = metadataPreview.sources[0]!;
+          assert.strictEqual(metadataSource.patchesDeferred, true);
+          assert.strictEqual(metadataSource.diff, "");
+          assert.strictEqual(metadataSource.files?.length, 7);
 
-        const singleAliasedWorktreeFile = yield* driver.getReviewDiffPreview({
-          cwd,
-          file: {
-            path: "repos/app [stale-branch #3]/branch.txt",
-            previousPath: null,
-            sourceKind: "working-tree",
-          },
-        });
-        const singleAliasedSource = singleAliasedWorktreeFile.sources.find(
-          (entry) => entry.kind === "working-tree",
-        )!;
-        assert.deepStrictEqual(singleAliasedSource.files, [
-          {
-            path: "repos/app [stale-branch #3]/branch.txt",
-            previousPath: null,
-            changeType: "new",
-            additions: 1,
-            deletions: 0,
-          },
-        ]);
-        assert.include(
-          singleAliasedSource.diff,
-          "diff --git a/repos/app [stale-branch #3]/branch.txt b/repos/app [stale-branch #3]/branch.txt",
-        );
-        assert.include(singleAliasedSource.diff, "+branch worktree file");
-      }),
+          const singleNestedFile = yield* driver.getReviewDiffPreview({
+            cwd,
+            file: {
+              path: "repos/app/README.md",
+              previousPath: null,
+              sourceKind: "branch-range",
+            },
+          });
+          const singleSource = singleNestedFile.sources.find(
+            (entry) => entry.kind === "branch-range",
+          )!;
+          assert.deepStrictEqual(singleSource.files, [
+            {
+              path: "repos/app/README.md",
+              previousPath: null,
+              changeType: "change",
+              additions: 1,
+              deletions: 1,
+            },
+          ]);
+          assert.include(
+            singleSource.diff,
+            "diff --git a/repos/app/README.md b/repos/app/README.md",
+          );
+          assert.include(singleSource.diff, "+# edited in nested repo");
+
+          const singleAliasedWorktreeFile = yield* driver.getReviewDiffPreview({
+            cwd,
+            file: {
+              path: "repos/app [stale-branch #3]/branch.txt",
+              previousPath: null,
+              sourceKind: "working-tree",
+            },
+          });
+          const singleAliasedSource = singleAliasedWorktreeFile.sources.find(
+            (entry) => entry.kind === "working-tree",
+          )!;
+          assert.deepStrictEqual(singleAliasedSource.files, [
+            {
+              path: "repos/app [stale-branch #3]/branch.txt",
+              previousPath: null,
+              changeType: "new",
+              additions: 1,
+              deletions: 0,
+            },
+          ]);
+          assert.include(
+            singleAliasedSource.diff,
+            "diff --git a/repos/app [stale-branch #3]/branch.txt b/repos/app [stale-branch #3]/branch.txt",
+          );
+          assert.include(singleAliasedSource.diff, "+branch worktree file");
+        }),
     );
 
-    it.effect("reads nested file contents and counts nested branch changes", () =>
+    realTest(it.effect)("reads nested file contents and counts nested branch changes", () =>
       Effect.gen(function* () {
         const { cwd } = yield* NestedReviewFixture;
         const driver = yield* GitVcsDriver.GitVcsDriver;

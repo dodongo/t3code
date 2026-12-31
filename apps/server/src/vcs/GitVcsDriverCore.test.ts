@@ -49,6 +49,7 @@ import { ReviewDiffPreviewInput } from "@t3tools/contracts/review";
 import { type ReviewDiffFileContentsInput } from "@t3tools/contracts/review";
 import { type ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { realTest } from "../../testkit/realTest.ts";
 import * as ServerConfig from "../config.ts";
 import { defaultCheckoutWorkers } from "./GitVcsDriverCore.ts";
 import { isNonRepositoryGitStderr } from "./GitVcsDriverCore.ts";
@@ -5639,7 +5640,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("keeps untracked filenames with pathspec magic in the review", () =>
+    realTest(it.effect)("keeps untracked filenames with pathspec magic in the review", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);

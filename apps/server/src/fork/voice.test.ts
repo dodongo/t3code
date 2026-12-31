@@ -12,10 +12,11 @@ import * as Layer from "effect/Layer";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import { vi } from "vite-plus/test";
+import { realTest } from "../../testkit/realTest.ts";
 import { ForkHooks } from "./ForkHooks.ts";
 import { voiceRoute } from "./voice.ts";
 
-it.effect(
+realTest(it.effect)(
   "relays one same-origin voice session only with the app enabled and the matching capability",
   () =>
     Effect.gen(function* () {

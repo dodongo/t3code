@@ -1,3 +1,4 @@
+import { layerPrintingSpawner } from "../../testkit/PrintingSpawner.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import { antigravityUsageLimits } from "../fork/antigravity/usageLimits.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -247,7 +248,9 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
         }),
       ),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-rescan-" })),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(Layer.merge(NodeServices.layer, layerPrintingSpawner), NodeCrypto.layer),
+      ),
     ),
   ).pipe(Scope.provide(scope));
   const registry = yield* ProviderRegistry.ProviderRegistry.pipe(Effect.provide(services));
@@ -575,7 +578,9 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-update-state-" }),
       ),
       Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(Layer.merge(NodeServices.layer, layerPrintingSpawner), NodeCrypto.layer),
+      ),
     ),
   ).pipe(Scope.provide(scope));
 });

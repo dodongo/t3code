@@ -8,12 +8,12 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "@effect/vitest";
-import { ServerSettingsService } from "../../serverSettings.ts";
-import { ForkHooks } from "../ForkHooks.ts";
+import { layerPrintingSpawner } from "../../../testkit/PrintingSpawner.ts";
 import { ForkReadModel, type ProfileRunOutcome } from "../ReadModel.ts";
 import { mockReadModel } from "../testkit/mock-read-model.ts";
-import { layerWithReadModel } from "../live.ts";
+import { makeProfileCooldownHooks } from "./hooks.ts";
 
 const parent = ThreadId.make("parent-thread");
 const instance = ProviderInstanceId.make("antigravity");
@@ -38,14 +38,17 @@ const completed = (minutes: number): ProfileRunOutcome => ({
   at: at(minutes),
   failure: undefined,
 });
-/** Runs the live fork hooks at `minutes` after the start against outcomes listed newest first. */
+type CooldownHooks = Effect.Success<typeof makeProfileCooldownHooks>;
+
+/** Runs the cooldown hooks at `minutes` after the start against outcomes listed newest first. */
 function withHooks<A, E, R>(
   outcomes: ReadonlyArray<ProfileRunOutcome>,
   minutes: number,
-  use: (hooks: ForkHooks["Service"]) => Effect.Effect<A, E, R>,
+  use: (hooks: CooldownHooks) => Effect.Effect<A, E, R>,
   activeAt?: number,
+  spawner = layerPrintingSpawner,
 ) {
-  const layer = Layer.mergeAll(
+  const layer = Layer.merge(
     Layer.succeed(
       ForkReadModel,
       mockReadModel({
@@ -60,12 +63,12 @@ function withHooks<A, E, R>(
         },
       }),
     ),
-    ServerSettingsService.layerTest({}),
+    spawner,
   );
   return Effect.gen(function* () {
     yield* TestClock.setTime(DateTime.toEpochMillis(at(minutes)));
-    return yield* use(yield* ForkHooks);
-  }).pipe(Effect.provide(layerWithReadModel.pipe(Layer.provideMerge(layer))));
+    return yield* use(yield* makeProfileCooldownHooks);
+  }).pipe(Effect.provide(layer));
 }
 
 const reason = (outcomes: ReadonlyArray<ProfileRunOutcome>, minutes: number, activeAt?: number) =>
@@ -73,7 +76,7 @@ const reason = (outcomes: ReadonlyArray<ProfileRunOutcome>, minutes: number, act
     outcomes,
     minutes,
     (hooks) =>
-      hooks.profileUnavailable!({
+      hooks.profileUnavailable({
         profile: "reviewer-neon",
         providerInstanceId: instance,
         model: "gemini",
@@ -115,11 +118,11 @@ describe("makeProfileCooldownHooks", () => {
           { providerInstanceId: claude.instanceId },
         ] as const;
         const check = (providerInstanceId: ProviderInstanceId, model: string, exit = 1) =>
-          hooks.profileUnavailable!({
+          hooks.profileUnavailable({
             profile: "reviewer",
             providerInstanceId,
             model,
-            preflight: { targets, command: [process.execPath, "-e", `process.exit(${exit})`] },
+            preflight: { targets, command: ["print", "", "", String(exit)] },
           });
         expect(yield* check(instance, "amazon-bedrock/sol")).toContain("exit 1");
         expect(yield* check(claude.instanceId, "opus")).toContain("preflight");
@@ -129,31 +132,39 @@ describe("makeProfileCooldownHooks", () => {
         ).toBeUndefined();
         expect(yield* check(instance, "amazon-bedrock/sol", 0)).toBeUndefined();
         expect(
-          yield* hooks.profileUnavailable!({
+          yield* hooks.profileUnavailable({
             ...selection,
-            preflight: { targets, command: [process.execPath + "/missing-probe"] },
+            preflight: { targets, command: ["missing-probe"] },
           }),
         ).toContain("could not run");
       }),
     ),
   );
   it.effect("bounds a stalled preflight and reuses the failure for another profile", () =>
-    withHooks([], 0, (hooks) =>
-      Effect.gen(function* () {
-        const check = (profile: string) =>
-          hooks.profileUnavailable!({
-            ...selection,
-            profile,
-            preflight: {
-              command: [process.execPath, "-e", "setTimeout(() => {}, 30000)"],
-              targets: [{ providerInstanceId: claude.instanceId }],
-            },
-          });
-        const checking = yield* Effect.forkChild(check("coworker"));
-        yield* TestClock.adjust("7 seconds");
-        expect(yield* Fiber.join(checking)).toContain("timed out");
-        expect(yield* check("reviewer")).toContain("preflight");
-      }),
+    withHooks(
+      [],
+      0,
+      (hooks) =>
+        Effect.gen(function* () {
+          const check = (profile: string) =>
+            hooks.profileUnavailable({
+              ...selection,
+              profile,
+              preflight: {
+                command: ["stalled"],
+                targets: [{ providerInstanceId: claude.instanceId }],
+              },
+            });
+          const checking = yield* Effect.forkChild(check("coworker"));
+          yield* TestClock.adjust("7 seconds");
+          expect(yield* Fiber.join(checking)).toContain("timed out");
+          expect(yield* check("reviewer")).toContain("preflight");
+        }),
+      undefined,
+      Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() => Effect.never),
+      ),
     ),
   );
 
@@ -163,7 +174,7 @@ describe("makeProfileCooldownHooks", () => {
       42,
       (hooks) =>
         Effect.gen(function* () {
-          const check = hooks.profileUnavailable!;
+          const check = hooks.profileUnavailable;
           expect(yield* check(selection)).toBeUndefined();
           const retryScope = yield* Effect.scope;
           const launch = check({ ...selection, retryScope });
@@ -180,7 +191,7 @@ describe("makeProfileCooldownHooks", () => {
   it.effect("holds a retry across slow preparation and releases it on abort", () =>
     withHooks([failed(5, limit)], 42, (hooks) =>
       Effect.gen(function* () {
-        const check = hooks.profileUnavailable!;
+        const check = hooks.profileUnavailable;
         yield* Effect.scopedWith((retryScope) =>
           Effect.gen(function* () {
             expect(yield* check({ ...selection, retryScope })).toBeUndefined();
@@ -197,7 +208,7 @@ describe("makeProfileCooldownHooks", () => {
     withHooks([failed(5, limit)], 42, (hooks) =>
       Effect.gen(function* () {
         const check = (provider: ServerProvider) =>
-          hooks.profileUnavailable!({ ...selection, provider });
+          hooks.profileUnavailable({ ...selection, provider });
         const full = { ...fable, usedPercent: 100 };
         const tick = (previous: typeof usage, usedPercent: number) =>
           applyUsageLimitsUpdate({
@@ -221,7 +232,7 @@ describe("makeProfileCooldownHooks", () => {
         ])
           expect(yield* check({ ...claude, usageLimits })).toContain(limit.resetAt);
         expect(
-          yield* hooks.profileUnavailable!({
+          yield* hooks.profileUnavailable({
             ...selection,
             model: "Claude-Fable-5-2",
             provider: { ...claude, usageLimits: { ...usage, windows: [weekly] } },
@@ -233,7 +244,7 @@ describe("makeProfileCooldownHooks", () => {
         );
         expect(yield* check({ ...claude, usageLimits: tick(usage, 5) })).toBeUndefined();
         expect(
-          yield* hooks.profileUnavailable!({
+          yield* hooks.profileUnavailable({
             ...selection,
             model: "claude-opus-5-6",
             provider: { ...claude, usageLimits: { ...usage, windows: [weekly, full] } },
@@ -245,7 +256,7 @@ describe("makeProfileCooldownHooks", () => {
 
   it.effect("waits for an active retry and blocks again after another limit", () =>
     Effect.gen(function* () {
-      const check = (hooks: ForkHooks["Service"]) => hooks.profileUnavailable!(selection);
+      const check = (hooks: ForkHooks["Service"]) => hooks.profileUnavailable(selection);
       expect(yield* withHooks([failed(5, limit)], 80, check, 41)).toContain("A newer run");
       expect(yield* withHooks([failed(41, limit), failed(5, limit)], 80, check)).toContain(
         limit.resetAt,

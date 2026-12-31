@@ -56,7 +56,7 @@ import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
@@ -212,7 +212,7 @@ describe("orchestrator MCP toolkit", () => {
         { name: "mcp-delegation-profile", runtimePolicyOverride: { cwd } },
         registry,
         {
-          databaseLayer: freshDatabase,
+          databaseLayer: Sqlite.layerMemory,
           runEffectWorker: false,
           workspace: cwd,
           vcsProcessLayer: layerNoRepositoryGit,
@@ -241,20 +241,20 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(
           LegacyV1ThreadImporter.layer.pipe(
             Layer.provide(orchestration),
-            Layer.provide(freshDatabase),
+            Layer.provide(Sqlite.layerMemory),
           ),
         ),
-        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(freshDatabase))),
+        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(Sqlite.layerMemory))),
         Layer.provideMerge(settingsLayer),
       );
       const layerTest = Layer.merge(
         layerOrchestratorToolkit,
         McpHttpServer.toolkitRegistration(TaskTime.toolkit, TaskTime.handlers).pipe(
           Layer.provide(Layer.merge(ForkReadModel.layer, ProjectionStore.layer)),
-          Layer.provide(freshDatabase),
+          Layer.provide(Sqlite.layerMemory),
         ),
       ).pipe(
-        Layer.provide(freshDatabase),
+        Layer.provide(Sqlite.layerMemory),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(threads),
         Layer.provide(registry),
@@ -1254,7 +1254,7 @@ describe("orchestrator MCP toolkit", () => {
           grandchildScope,
         );
         expect(forwarded.isError, JSON.stringify(forwarded.content)).not.toBe(true);
-      }).pipe(Effect.provide(Layer.merge(layerTest, freshDatabase)));
+      }).pipe(Effect.provide(Layer.merge(layerTest, Sqlite.layerMemory)));
     }),
   );
 });

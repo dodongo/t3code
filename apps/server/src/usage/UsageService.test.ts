@@ -1,3 +1,4 @@
+import { layerPrintingSpawner, printing } from "../../testkit/PrintingSpawner.ts";
 import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
@@ -680,17 +681,16 @@ describe("UsageService", () => {
         await NodeFSP.writeFile(NodePath.join(sessions, "a.jsonl"), lines);
         await NodeFSP.writeFile(NodePath.join(sessions, "copy.jsonl"), lines);
       });
-      const command = (overrideUntil: string | null = null) => [
-        process.execPath,
-        "-e",
-        `console.log(JSON.stringify(${encodeUnknownJsonString({
-          state: "normal",
-          hour: { costUsd: 1, softLimitUsd: 10, hardLimitUsd: 15 },
-          day: { costUsd: 1, softLimitUsd: 30, hardLimitUsd: null, resetsAt: now },
-          overrideUntil,
-          cacheHitPercent: 99,
-        })}))`,
-      ];
+      const command = (overrideUntil: string | null = null) =>
+        printing(
+          encodeUnknownJsonString({
+            state: "normal",
+            hour: { costUsd: 1, softLimitUsd: 10, hardLimitUsd: 15 },
+            day: { costUsd: 1, softLimitUsd: 30, hardLimitUsd: null, resetsAt: now },
+            overrideUntil,
+            cacheHitPercent: 99,
+          }),
+        );
       yield* TestClock.setTime(Date.parse(now));
       yield* Effect.gen(function* () {
         const { readSummary } = yield* UsageService.make;
@@ -759,6 +759,7 @@ describe("UsageService", () => {
         assert.strictEqual(updated?.hour.costUsd, 7);
       }).pipe(
         DateTime.withCurrentZoneNamed("America/New_York"),
+        Effect.provide(layerPrintingSpawner),
         Effect.provide(
           layerService({
             prefix: "usage-budget",
@@ -782,7 +783,7 @@ describe("UsageService", () => {
       yield* TestClock.setTime(now);
       const limits = { softLimitUsd: null, hardLimitUsd: null };
       const policy = encodeUnknownJsonString({ hour: limits, day: limits, overrideUntil: null });
-      const command = [process.execPath, "-e", `console.log(JSON.stringify(${policy}))`];
+      const command = printing(policy);
       yield* Effect.gen(function* () {
         const { readSummary } = yield* UsageService.make;
         const daily = yield* readSummary(WINDOW);
@@ -807,6 +808,7 @@ describe("UsageService", () => {
         assert.strictEqual(scans, 0);
       }).pipe(
         DateTime.withCurrentZoneNamed("UTC"),
+        Effect.provide(layerPrintingSpawner),
         Effect.provide(
           layerService({
             prefix: "usage-budget-polls",

@@ -10,6 +10,7 @@ import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
+import { realTest } from "../../testkit/realTest.ts";
 import * as SecretPipe from "./secretPipe.ts";
 import {
   fakeVault,
@@ -296,7 +297,7 @@ it.effect("a secret the card promised to keep from the agent is never served to 
   ),
 );
 
-it.effect("omits unanswered optional fields from the secret pipe result", () =>
+realTest(it.effect)("omits unanswered optional fields from the secret pipe result", () =>
   Effect.gen(function* () {
     if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
     const fs = yield* FileSystem.FileSystem;

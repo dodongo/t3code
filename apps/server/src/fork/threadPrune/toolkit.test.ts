@@ -33,7 +33,7 @@ import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { pruneClientLabel } from "./protocol.ts";
 import { handlers, toolkit } from "./toolkit.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const clientScope: McpInvocationScope = {
@@ -57,15 +57,15 @@ const layer = Layer.mergeAll(
       },
     ]),
     {
-      databaseLayer: freshDatabase,
+      databaseLayer: Sqlite.layerMemory,
       runEffectWorker: false,
       workspace: "/work/app",
       vcsProcessLayer: layerNoRepositoryGit,
     },
   ),
-  projectionLayer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(freshDatabase)),
+  projectionLayer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(Sqlite.layerMemory)),
   HandlersLayer.layer(handlers),
-  freshDatabase,
+  Sqlite.layerMemory,
   liveThreadsLayer,
 );
 const callPrune = (apply: boolean, caller: McpInvocationScope = clientScope, days = 90) =>

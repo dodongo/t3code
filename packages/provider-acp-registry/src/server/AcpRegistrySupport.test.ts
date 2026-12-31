@@ -819,72 +819,78 @@ describe("AcpRegistrySupport", () => {
     },
   );
 
-  it.effect("installs tar with a root entry and a listing over the command cap", () => {
-    const downloadUrl = "https://registry.test/agent.tar.gz";
-    const agent = makeAgent({
-      binary: { "linux-x86_64": { archive: downloadUrl, cmd: "./agent" } },
-    });
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-root-entry-" });
-      const source = `${cacheDir}/source`;
-      yield* fileSystem.makeDirectory(source);
-      yield* fileSystem.writeFileString(`${source}/agent`, "#!/bin/sh\necho managed\n");
-      const maxCommandOutputBytes = 16;
-      const directory = "directory-listed-in-the-archive";
-      yield* fileSystem.makeDirectory(`${source}/${directory}`);
-      expect(directory.length).toBeGreaterThan(maxCommandOutputBytes);
-      const archivePath = `${cacheDir}/agent.tar.gz`;
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const tar = yield* spawner.spawn(
-        ChildProcess.make("tar", ["-czf", archivePath, "-C", source, "."]),
-      );
-      expect(yield* tar.exitCode).toBe(0);
-      const archive = yield* fileSystem.readFile(archivePath);
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-        cacheDir,
-        toolsDir: `${cacheDir}/tools`,
-        registryUrl,
-        maxCommandOutputBytes,
-      }).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                request.url === registryUrl
-                  ? new Response(makeRegistry(agent))
-                  : new Response(archive),
+  it.effect(
+    "installs tar with a root entry and a listing over the command cap",
+    () => {
+      const downloadUrl = "https://registry.test/agent.tar.gz";
+      const agent = makeAgent({
+        binary: { "linux-x86_64": { archive: downloadUrl, cmd: "./agent" } },
+      });
+      return Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-root-entry-",
+        });
+        const source = `${cacheDir}/source`;
+        yield* fileSystem.makeDirectory(source);
+        yield* fileSystem.writeFileString(`${source}/agent`, "#!/bin/sh\necho managed\n");
+        const maxCommandOutputBytes = 16;
+        const directory = "directory-listed-in-the-archive";
+        yield* fileSystem.makeDirectory(`${source}/${directory}`);
+        expect(directory.length).toBeGreaterThan(maxCommandOutputBytes);
+        const archivePath = `${cacheDir}/agent.tar.gz`;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const tar = yield* spawner.spawn(
+          ChildProcess.make("tar", ["-czf", archivePath, "-C", source, "."]),
+        );
+        expect(yield* tar.exitCode).toBe(0);
+        const archive = yield* fileSystem.readFile(archivePath);
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+          maxCommandOutputBytes,
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  request.url === registryUrl
+                    ? new Response(makeRegistry(agent))
+                    : new Response(archive),
+                ),
               ),
             ),
           ),
-        ),
-      );
-      yield* resolver.prepare({ agentId: agent.id });
-      const resolved = yield* resolver.resolve(settings(), "/workspace", {});
-      expect(resolved.spawn.command).toBe(
-        yield* fileSystem.realPath(`${cacheDir}/tools/example-agent/1.2.3/linux-x86_64/agent`),
-      );
-      expect(yield* fileSystem.readFileString(resolved.spawn.command)).toBe(
-        "#!/bin/sh\necho managed\n",
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          TestProviderHost.layer().pipe(
-            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        yield* resolver.prepare({ agentId: agent.id });
+        const resolved = yield* resolver.resolve(settings(), "/workspace", {});
+        expect(resolved.spawn.command).toBe(
+          yield* fileSystem.realPath(`${cacheDir}/tools/example-agent/1.2.3/linux-x86_64/agent`),
+        );
+        expect(yield* fileSystem.readFileString(resolved.spawn.command)).toBe(
+          "#!/bin/sh\necho managed\n",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            TestProviderHost.layer().pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
           ),
         ),
-      ),
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Architecture, "x64"),
-      Effect.provideService(HostProcess.LinuxLibc, "gnu"),
-    );
-  });
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+      );
+    },
+    { tags: ["real"] },
+  );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "leaves the mode of a file outside the install root when the command links to it",

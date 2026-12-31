@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Command from "effect/cli/Command";
 import * as FileSystem from "effect/FileSystem";
+import { realTest } from "../../../testkit/realTest.ts";
 import { threadCommand } from "../../cli/thread.ts";
 
 it.effect("thread prune rejects retention below 30 days before signing in", () =>
@@ -24,7 +25,7 @@ it.effect("thread prune rejects retention below 30 days before signing in", () =
   ),
 );
 
-it.effect("thread prune lists without --apply or --json", () =>
+realTest(it.effect)("thread prune lists without --apply or --json", () =>
   Effect.gen(function* () {
     const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
       prefix: "t3-prune-",

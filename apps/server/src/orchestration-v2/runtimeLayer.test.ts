@@ -1,5 +1,6 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { realTest } from "../../testkit/realTest.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -6007,7 +6008,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       }).pipe(Effect.scoped),
   );
 
-  it.effect("stops provider-only background work before moving an idle thread", () =>
+  realTest(it.effect)("stops provider-only background work before moving an idle thread", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;

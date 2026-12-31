@@ -304,18 +304,29 @@ export function layerWithRegistry<Error>(
   const layerScenarioWorkspacePolicy = Layer.effect(
     RuntimePolicy.RuntimePolicyV2,
     Effect.gen(function* () {
+      const context =
+        yield* Effect.context<Effect.Services<ReturnType<typeof checkpointWorkspace>>>();
       const workspace =
-        options.workspace ??
-        (yield* checkpointWorkspace(scenario.name.replace(/[^a-z0-9_-]+/gi, "-")).pipe(
-          Effect.orDie,
-        ));
+        options.workspace === undefined
+          ? yield* Effect.cached(
+              checkpointWorkspace(scenario.name.replace(/[^a-z0-9_-]+/gi, "-")).pipe(
+                Effect.orDie,
+                Effect.provide(context),
+              ),
+            )
+          : Effect.succeed(options.workspace);
       return {
         resolve: (input) =>
-          Effect.succeed({
-            runtimeMode: input.thread.runtimeMode,
-            interactionMode: input.thread.interactionMode,
-            cwd: input.thread.worktreePath ?? workspace,
-          }),
+          Effect.map(
+            input.thread.worktreePath === null
+              ? workspace
+              : Effect.succeed(input.thread.worktreePath),
+            (cwd) => ({
+              runtimeMode: input.thread.runtimeMode,
+              interactionMode: input.thread.interactionMode,
+              cwd,
+            }),
+          ),
       };
     }),
   );

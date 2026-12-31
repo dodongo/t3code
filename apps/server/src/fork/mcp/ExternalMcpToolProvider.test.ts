@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import { realTest } from "../../../testkit/realTest.ts";
 import { makeBrowserAutomation } from "./BrowserAutomation.ts";
 import { expect, it, vi } from "@effect/vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -56,41 +57,43 @@ const source = {
   tools: { read: "first" },
 } as const;
 
-it.effect("keeps the working binding on failure and swaps only to an advertised tool", () =>
-  Effect.gen(function* () {
-    const provider = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const tools = yield* openExternalMcpTools(contracts, source);
-        const read = tools.bind("read");
-        expect(yield* tools.discover).toEqual([
-          {
-            capability: "read",
-            name: "first",
-            declaration: { name: "first", inputSchema: { type: "object" } },
-          },
-        ]);
-        const extra = { key: "ok", forbidden: true };
-        expect((yield* Effect.flip(read(extra))).stage).toBe("input");
-        const missing = yield* Effect.flip(
-          tools.replace({ ...source, tools: { read: "missing" } }),
-        );
-        expect(missing.stage).toBe("binding");
-        expect((yield* read({ key: "ok" })).value).toBe("first:1");
-        yield* tools.replace({ ...source, tools: { read: "second" } });
-        expect((yield* read({ key: "ok" })).value).toBe("second:1");
-        expect((yield* Effect.flip(read({ key: "error" }))).stage).toBe("tool");
-        expect((yield* Effect.flip(read({ key: "invalid" }))).stage).toBe("output");
-        return tools;
-      }),
-    );
-    expect((yield* Effect.flip(provider.bind("read")({ key: "ok" }))).stage).toBe("closed");
-    expect(
-      (yield* Effect.flip(provider.replace({ ...source, command: "/missing-mcp" }))).stage,
-    ).toBe("closed");
-  }),
+realTest(it.effect)(
+  "keeps the working binding on failure and swaps only to an advertised tool",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const tools = yield* openExternalMcpTools(contracts, source);
+          const read = tools.bind("read");
+          expect(yield* tools.discover).toEqual([
+            {
+              capability: "read",
+              name: "first",
+              declaration: { name: "first", inputSchema: { type: "object" } },
+            },
+          ]);
+          const extra = { key: "ok", forbidden: true };
+          expect((yield* Effect.flip(read(extra))).stage).toBe("input");
+          const missing = yield* Effect.flip(
+            tools.replace({ ...source, tools: { read: "missing" } }),
+          );
+          expect(missing.stage).toBe("binding");
+          expect((yield* read({ key: "ok" })).value).toBe("first:1");
+          yield* tools.replace({ ...source, tools: { read: "second" } });
+          expect((yield* read({ key: "ok" })).value).toBe("second:1");
+          expect((yield* Effect.flip(read({ key: "error" }))).stage).toBe("tool");
+          expect((yield* Effect.flip(read({ key: "invalid" }))).stage).toBe("output");
+          return tools;
+        }),
+      );
+      expect((yield* Effect.flip(provider.bind("read")({ key: "ok" }))).stage).toBe("closed");
+      expect(
+        (yield* Effect.flip(provider.replace({ ...source, command: "/missing-mcp" }))).stage,
+      ).toBe("closed");
+    }),
 );
 
-it.effect("returns the same plain text as a nested Codemode tool", () =>
+realTest(it.effect)("returns the same plain text as a nested Codemode tool", () =>
   Effect.gen(function* () {
     const provider = yield* openExternalMcpTools(
       { read: { input: contracts.read.input, output: Schema.String } },
@@ -100,7 +103,7 @@ it.effect("returns the same plain text as a nested Codemode tool", () =>
   }),
 );
 
-it.effect("keeps large results and nested images intact through Codemode rendering", () =>
+realTest(it.effect)("keeps large results and nested images intact through Codemode rendering", () =>
   Effect.gen(function* () {
     const connect = Client.prototype.connect;
     const spy = vi.spyOn(Client.prototype, "connect").mockImplementationOnce(function (
@@ -133,32 +136,34 @@ it.effect("keeps large results and nested images intact through Codemode renderi
   }),
 );
 
-it.live("waits for an inline provider that misses the first three discovery requests", () =>
-  Effect.gen(function* () {
-    const connect = Client.prototype.connect;
-    const spy = vi.spyOn(Client.prototype, "connect").mockImplementationOnce(function (
-      this: Client,
-      _,
-      options,
-    ) {
-      return connect.call(
-        this,
-        new StdioClientTransport({ command: source.command, args: [...source.args, "3"] }),
+realTest(it.live)(
+  "waits for an inline provider that misses the first three discovery requests",
+  () =>
+    Effect.gen(function* () {
+      const connect = Client.prototype.connect;
+      const spy = vi.spyOn(Client.prototype, "connect").mockImplementationOnce(function (
+        this: Client,
+        _,
         options,
-      );
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
-    const provider = yield* openExternalMcpTools(contracts, {
-      kind: "codemode",
-      servers: { inline: { command: "fixture", args: [] } },
-      tools: { read: "mcp__inline__read" },
-    });
-    expect(yield* provider.discover).toHaveLength(1);
-    expect(spy).toHaveBeenCalledTimes(1);
-  }),
+      ) {
+        return connect.call(
+          this,
+          new StdioClientTransport({ command: source.command, args: [...source.args, "3"] }),
+          options,
+        );
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+      const provider = yield* openExternalMcpTools(contracts, {
+        kind: "codemode",
+        servers: { inline: { command: "fixture", args: [] } },
+        tools: { read: "mcp__inline__read" },
+      });
+      expect(yield* provider.discover).toHaveLength(1);
+      expect(spy).toHaveBeenCalledTimes(1);
+    }),
 );
 
-it.live("keeps serving calls during replacement startup and shutdown", () =>
+realTest(it.live)("keeps serving calls during replacement startup and shutdown", () =>
   Effect.gen(function* () {
     const provider = yield* openExternalMcpTools(contracts, source);
     const starting = Promise.withResolvers<void>();
@@ -208,7 +213,7 @@ it.live("keeps serving calls during replacement startup and shutdown", () =>
   }),
 );
 
-it.live("switches to a ready replacement while a previous call is still running", () =>
+realTest(it.live)("switches to a ready replacement while a previous call is still running", () =>
   Effect.gen(function* () {
     const provider = yield* openExternalMcpTools(contracts, source);
     const read = provider.bind("read");
@@ -240,7 +245,7 @@ it.live("switches to a ready replacement while a previous call is still running"
   }),
 );
 
-it.effect(
+realTest(it.effect)(
   "reuses one provider per owner until config changes, control is revoked or references expire",
   () =>
     Effect.gen(function* () {

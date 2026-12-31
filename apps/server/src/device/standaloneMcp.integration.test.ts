@@ -31,6 +31,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { realTest } from "../../testkit/realTest.ts";
 import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -58,7 +59,7 @@ import { t3DeviceConfigurationLayer } from "./t3DeviceConfiguration.ts";
 import { deviceRpcRoutes } from "./deviceRpcServer.ts";
 import { deviceServerBuild } from "./deviceServerBuild.ts";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
-import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 
 const serveDeviceCore = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>) =>
   Effect.flatMap(ServerConfig, (config) =>
@@ -170,41 +171,43 @@ const enabledConfiguration = {
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
 )("shared device MCP", (it) => {
-  it.effect.each([
-    {
-      name: "support off",
-      settings: '{"enableAgentDeviceAccess":true,"enableDeviceSupport":false}',
-      locked: false,
-    },
-    {
-      name: "access off",
-      settings: '{"enableAgentDeviceAccess":false,"enableDeviceSupport":true}',
-      locked: false,
-    },
-    {
-      name: "access locked off",
-      settings: '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true}',
-      locked: true,
-    },
-    { name: "invalid settings", settings: "{invalid", locked: false },
-    {
-      name: "invalid settings over enabling defaults",
-      settings: "{invalid",
-      locked: false,
-      defaultsOn: true,
-    },
-    {
-      name: "a project override, with no project",
-      settings:
-        '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true,"projectSettingsOverrides":{"project-1":{"enableAgentDeviceAccess":true}}}',
-      locked: false,
-    },
-  ] as ReadonlyArray<{
-    readonly name: string;
-    readonly settings: string;
-    readonly locked: boolean;
-    readonly defaultsOn?: boolean;
-  }>)("$name", (scenario) =>
+  realTest(
+    it.effect.each([
+      {
+        name: "support off",
+        settings: '{"enableAgentDeviceAccess":true,"enableDeviceSupport":false}',
+        locked: false,
+      },
+      {
+        name: "access off",
+        settings: '{"enableAgentDeviceAccess":false,"enableDeviceSupport":true}',
+        locked: false,
+      },
+      {
+        name: "access locked off",
+        settings: '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true}',
+        locked: true,
+      },
+      { name: "invalid settings", settings: "{invalid", locked: false },
+      {
+        name: "invalid settings over enabling defaults",
+        settings: "{invalid",
+        locked: false,
+        defaultsOn: true,
+      },
+      {
+        name: "a project override, with no project",
+        settings:
+          '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true,"projectSettingsOverrides":{"project-1":{"enableAgentDeviceAccess":true}}}',
+        locked: false,
+      },
+    ] as ReadonlyArray<{
+      readonly name: string;
+      readonly settings: string;
+      readonly locked: boolean;
+      readonly defaultsOn?: boolean;
+    }>),
+  )("$name", (scenario) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -327,67 +330,74 @@ it.layer(
   );
 });
 
-it.effect("replaces a stale endpoint, admits one owner, and exits after its idle grace", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped();
-    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
-    const endpoint = yield* deviceEndpointPath(config.stateDir);
-    yield* fs.makeDirectory(`${config.stateDir}/device`, { recursive: true });
-    yield* fs.writeFileString(
-      endpoint,
-      '{"pid":2147483647,"port":1,"token":"stale-token-that-is-no-longer-valid","version":"stale"}',
-    );
-    const run = serveDevice(devices).pipe(
-      Effect.provideService(ServerConfig, config),
-      Effect.provide(ManagedPolicy.layerTest(undefined)),
-      Effect.scoped,
-    );
-    const owner = yield* run.pipe(Effect.forkScoped);
-    const ready = yield* waitForEndpoint(endpoint);
-    expect(ready.version).not.toBe("stale");
-    expect(ready.pid).toBe(process.pid);
-    const loser = yield* run.pipe(TestClock.withLive, Effect.forkScoped);
-    yield* Fiber.join(loser).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
-    expect(yield* waitForEndpoint(endpoint)).toEqual(ready);
-    const client = yield* HttpClient.HttpClient;
-    const premature = yield* client.execute(
-      HttpClientRequest.post(`http://127.0.0.1:${ready.port}/mcp`, {
-        headers: {
-          authorization: `Bearer ${ready.token}`,
-          accept: "application/json, text/event-stream",
-          "mcp-workspace-root": encodeURIComponent(baseDir),
-        },
-      }).pipe(HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id: 0, method: "ping" })),
-    );
-    expect(JSON.parse(yield* premature.text).error).toBeDefined();
-    const { send, url, sessionId } = yield* deviceSession(ready.port, ready.token, baseDir);
-    const headers = {
-      authorization: `Bearer ${ready.token}`,
-      "mcp-session-id": sessionId,
-      "mcp-protocol-version": "2025-06-18",
-    };
-    const lease = yield* holdLease(url, headers);
-    yield* TestClock.adjust("30 seconds");
-    expect(yield* fs.exists(endpoint)).toBe(true);
-    const listed = yield* send({ id: 2, method: "tools/list" });
-    expect(JSON.stringify(listed.reply.result)).toBe(JSON.stringify(fixture));
-    expect((yield* client.del(url, { headers })).status).toBe(204);
-    yield* Fiber.interrupt(lease);
-    yield* TestClock.adjust("29999 millis");
-    yield* Effect.sleep("25 millis").pipe(TestClock.withLive);
-    expect(yield* fs.exists(endpoint)).toBe(true);
-    yield* TestClock.adjust("1 millis");
-    yield* Fiber.join(owner).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
-    expect(yield* fs.exists(endpoint)).toBe(false);
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+realTest(it.effect)(
+  "replaces a stale endpoint, admits one owner, and exits after its idle grace",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+      const endpoint = yield* deviceEndpointPath(config.stateDir);
+      yield* fs.makeDirectory(`${config.stateDir}/device`, { recursive: true });
+      yield* fs.writeFileString(
+        endpoint,
+        '{"pid":2147483647,"port":1,"token":"stale-token-that-is-no-longer-valid","version":"stale"}',
+      );
+      const run = serveDevice(devices).pipe(
+        Effect.provideService(ServerConfig, config),
+        Effect.provide(ManagedPolicy.layerTest(undefined)),
+        Effect.scoped,
+      );
+      const owner = yield* run.pipe(Effect.forkScoped);
+      const ready = yield* waitForEndpoint(endpoint);
+      expect(ready.version).not.toBe("stale");
+      expect(ready.pid).toBe(process.pid);
+      const loser = yield* run.pipe(TestClock.withLive, Effect.forkScoped);
+      yield* Fiber.join(loser).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
+      expect(yield* waitForEndpoint(endpoint)).toEqual(ready);
+      const client = yield* HttpClient.HttpClient;
+      const premature = yield* client.execute(
+        HttpClientRequest.post(`http://127.0.0.1:${ready.port}/mcp`, {
+          headers: {
+            authorization: `Bearer ${ready.token}`,
+            accept: "application/json, text/event-stream",
+            "mcp-workspace-root": encodeURIComponent(baseDir),
+          },
+        }).pipe(HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id: 0, method: "ping" })),
+      );
+      expect(JSON.parse(yield* premature.text).error).toBeDefined();
+      const { send, url, sessionId } = yield* deviceSession(ready.port, ready.token, baseDir);
+      const headers = {
+        authorization: `Bearer ${ready.token}`,
+        "mcp-session-id": sessionId,
+        "mcp-protocol-version": "2025-06-18",
+      };
+      const lease = yield* holdLease(url, headers);
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* fs.exists(endpoint)).toBe(true);
+      const listed = yield* send({ id: 2, method: "tools/list" });
+      expect(JSON.stringify(listed.reply.result)).toBe(JSON.stringify(fixture));
+      expect((yield* client.del(url, { headers })).status).toBe(204);
+      yield* Fiber.interrupt(lease);
+      yield* TestClock.adjust("29999 millis");
+      yield* Effect.sleep("25 millis").pipe(TestClock.withLive);
+      expect(yield* fs.exists(endpoint)).toBe(true);
+      yield* TestClock.adjust("1 millis");
+      yield* Fiber.join(owner).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
+      expect(yield* fs.exists(endpoint)).toBe(false);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          FetchHttpClient.layer,
+        ),
+      ),
     ),
-  ),
 );
 
-it.effect("closes a session whose lease never attaches", () =>
+realTest(it.effect)("closes a session whose lease never attaches", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -440,7 +450,7 @@ it.effect("closes a session whose lease never attaches", () =>
   ),
 );
 
-it.live("takes ownership once a stopping server releases its lock", () =>
+realTest(it.live)("takes ownership once a stopping server releases its lock", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -491,7 +501,7 @@ it.live("takes ownership once a stopping server releases its lock", () =>
   ),
 );
 
-it.live("ends open session leases at once when the server stops", () =>
+realTest(it.live)("ends open session leases at once when the server stops", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -521,7 +531,7 @@ it.live("ends open session leases at once when the server stops", () =>
   ),
 );
 
-it.live("stops within its budget when releasing opened devices hangs", () =>
+realTest(it.live)("stops within its budget when releasing opened devices hangs", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -654,7 +664,7 @@ it.live("stops within its budget when releasing opened devices hangs", () =>
   ),
 );
 
-it.live("fails at once when the ownership lock cannot be opened", () =>
+realTest(it.live)("fails at once when the ownership lock cannot be opened", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -675,181 +685,188 @@ it.live("fails at once when the ownership lock cannot be opened", () =>
   ),
 );
 
-it.live("binds each caller's workspace and releases only the disconnected caller's devices", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped();
-    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
-    yield* fs.writeFileString(
-      config.settingsPath,
-      '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true}',
-    );
-    const released: string[] = [];
-    const bootedFrom = new Map<string, string | undefined>();
-    const hasReleased = yield* Deferred.make<void>();
-    const booting = yield* Deferred.make<void>();
-    const bootInterrupted = yield* Deferred.make<void>();
-    const run = () => Effect.succeed({ stdout: " V....D libx264", stderr: "", code: 0 });
-    const ready: DeviceHostAgentReady = {
-      nodePath: process.execPath,
-      hub: { origin: "http://device.test" },
-      devices: {
-        list: Effect.succeed({
-          detail: undefined,
-          devices: ["emulator-5554", "emulator-5556", "emulator-5558"].map((id) => ({
-            id,
-            name: "Pixel",
-            version: "36",
-            platform: "android" as const,
-            booted: false,
-            physical: false,
-          })),
-        }),
-        boot: (device, context) =>
-          device.id === "emulator-5558"
-            ? Deferred.succeed(booting, undefined).pipe(
-                Effect.andThen(Effect.never),
-                Effect.onInterrupt(() => Deferred.succeed(bootInterrupted, undefined)),
-              )
-            : Effect.sync(() => {
-                bootedFrom.set(device.id, context?.workspaceRoot);
-                return device.id;
-              }),
-        attach: () => Effect.void,
-        shutdown: () => Effect.void,
-        screenshot: () => Effect.succeed(new Uint8Array()),
-      },
-      agentDevice: { baseUrl: "http://device.test", token: "test", entryPath: "/agent-device" },
-      releaseAgentSession: (session) =>
-        Effect.sync(() => {
-          released.push(session);
-          Deferred.doneUnsafe(hasReleased, Exit.void);
-        }),
-      run,
-      helpers: { serveSimAxSettings: null, serveSimCli: null },
-    };
-    const host: DeviceHost["Service"] = {
-      id: "local",
-      label: "Local",
-      summary: Effect.succeed({
+realTest(it.live)(
+  "binds each caller's workspace and releases only the disconnected caller's devices",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+      yield* fs.writeFileString(
+        config.settingsPath,
+        '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true}',
+      );
+      const released: string[] = [];
+      const bootedFrom = new Map<string, string | undefined>();
+      const hasReleased = yield* Deferred.make<void>();
+      const booting = yield* Deferred.make<void>();
+      const bootInterrupted = yield* Deferred.make<void>();
+      const run = () => Effect.succeed({ stdout: " V....D libx264", stderr: "", code: 0 });
+      const ready: DeviceHostAgentReady = {
+        nodePath: process.execPath,
+        hub: { origin: "http://device.test" },
+        devices: {
+          list: Effect.succeed({
+            detail: undefined,
+            devices: ["emulator-5554", "emulator-5556", "emulator-5558"].map((id) => ({
+              id,
+              name: "Pixel",
+              version: "36",
+              platform: "android" as const,
+              booted: false,
+              physical: false,
+            })),
+          }),
+          boot: (device, context) =>
+            device.id === "emulator-5558"
+              ? Deferred.succeed(booting, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(bootInterrupted, undefined)),
+                )
+              : Effect.sync(() => {
+                  bootedFrom.set(device.id, context?.workspaceRoot);
+                  return device.id;
+                }),
+          attach: () => Effect.void,
+          shutdown: () => Effect.void,
+          screenshot: () => Effect.succeed(new Uint8Array()),
+        },
+        agentDevice: { baseUrl: "http://device.test", token: "test", entryPath: "/agent-device" },
+        releaseAgentSession: (session) =>
+          Effect.sync(() => {
+            released.push(session);
+            Deferred.doneUnsafe(hasReleased, Exit.void);
+          }),
+        run,
+        helpers: { serveSimAxSettings: null, serveSimCli: null },
+      };
+      const host: DeviceHost["Service"] = {
         id: "local",
         label: "Local",
-        kind: "local",
-        hubInstalled: true,
-        agentDeviceInstalled: true,
-        platforms: [{ platform: "android", available: true }],
-      }),
-      platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
-      ensureReady: () => Effect.succeed(ready),
-      ensureAgentReady: () => Effect.succeed(ready),
-      current: Effect.succeed(ready),
-      stopAgent: Effect.void,
-      stop: Effect.void,
-    };
-    const deviceLayer = Layer.effect(
-      DeviceService.DeviceService,
-      DeviceService.makeWithHosts(
-        new Map([[host.id, host]]),
-        undefined,
-        () => Effect.succeed("/agent-device.json"),
-        undefined,
-        {
-          bind: ({ session }) => Effect.succeed(`/agent-device/${session}`),
-          prune: () => Effect.void,
-        },
-      ),
-    );
-    yield* serveDevice(deviceLayer).pipe(
-      Effect.provideService(ServerConfig, config),
-      Effect.provide(ManagedPolicy.layerTest(undefined)),
-      Effect.scoped,
-      Effect.forkScoped,
-    );
-    const { port, token } = yield* waitForEndpoint(yield* deviceEndpointPath(config.stateDir));
-    const url = `http://127.0.0.1:${port}/mcp`;
-    const client = yield* HttpClient.HttpClient;
-    const headers = (id?: string, workspaceRoot?: string) => ({
-      authorization: `Bearer ${token}`,
-      accept: "application/json, text/event-stream",
-      ...(workspaceRoot === undefined
-        ? {}
-        : { "mcp-workspace-root": encodeURIComponent(workspaceRoot) }),
-      ...(id === undefined ? {} : { "mcp-session-id": id, "mcp-protocol-version": "2025-06-18" }),
-    });
-    const post = (message: object, id?: string, workspaceRoot?: string, extraHeaders = {}) =>
-      client.execute(
-        HttpClientRequest.post(url, {
-          headers: { ...headers(id, workspaceRoot), ...extraHeaders },
-        }).pipe(HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message })),
-      );
-    const initialize = {
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "test", version: "1" },
-      },
-    };
-    expect((yield* post(initialize)).status).toBe(400);
-    expect((yield* post(initialize, undefined, "relative/root")).status).toBe(400);
-    expect(
-      (yield* post(initialize, undefined, undefined, {
-        "t3-device-workspace-root": encodeURIComponent(baseDir),
-      })).status,
-    ).toBe(400);
-    const start = Effect.fn(function* (workspaceRoot: string) {
-      const response = yield* post(initialize, undefined, workspaceRoot);
-      yield* response.text;
-      const id = response.headers["mcp-session-id"]!;
-      yield* post({ method: "notifications/initialized" }, id).pipe(
-        Effect.flatMap((reply) => reply.text),
-      );
-      return id;
-    });
-    const open = (id: string, deviceId: string) =>
-      post(
-        {
-          id: 2,
-          method: "tools/call",
-          params: {
-            name: "device_open",
-            arguments: { deviceId, platform: "android" },
+        summary: Effect.succeed({
+          id: "local",
+          label: "Local",
+          kind: "local",
+          hubInstalled: true,
+          agentDeviceInstalled: true,
+          platforms: [{ platform: "android", available: true }],
+        }),
+        platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+        ensureReady: () => Effect.succeed(ready),
+        ensureAgentReady: () => Effect.succeed(ready),
+        current: Effect.succeed(ready),
+        stopAgent: Effect.void,
+        stop: Effect.void,
+      };
+      const deviceLayer = Layer.effect(
+        DeviceService.DeviceService,
+        DeviceService.makeWithHosts(
+          new Map([[host.id, host]]),
+          undefined,
+          () => Effect.succeed("/agent-device.json"),
+          undefined,
+          {
+            bind: ({ session }) => Effect.succeed(`/agent-device/${session}`),
+            prune: () => Effect.void,
           },
+        ),
+      );
+      yield* serveDevice(deviceLayer).pipe(
+        Effect.provideService(ServerConfig, config),
+        Effect.provide(ManagedPolicy.layerTest(undefined)),
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      const { port, token } = yield* waitForEndpoint(yield* deviceEndpointPath(config.stateDir));
+      const url = `http://127.0.0.1:${port}/mcp`;
+      const client = yield* HttpClient.HttpClient;
+      const headers = (id?: string, workspaceRoot?: string) => ({
+        authorization: `Bearer ${token}`,
+        accept: "application/json, text/event-stream",
+        ...(workspaceRoot === undefined
+          ? {}
+          : { "mcp-workspace-root": encodeURIComponent(workspaceRoot) }),
+        ...(id === undefined ? {} : { "mcp-session-id": id, "mcp-protocol-version": "2025-06-18" }),
+      });
+      const post = (message: object, id?: string, workspaceRoot?: string, extraHeaders = {}) =>
+        client.execute(
+          HttpClientRequest.post(url, {
+            headers: { ...headers(id, workspaceRoot), ...extraHeaders },
+          }).pipe(HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message })),
+        );
+      const initialize = {
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
         },
-        id,
-      ).pipe(Effect.flatMap((reply) => reply.text));
-    const connect = Effect.fn(function* (deviceId: string, workspaceRoot: string) {
-      const id = yield* start(workspaceRoot);
-      const opened = yield* open(id, deviceId);
-      const result = JSON.parse(opened).result;
-      expect(result.isError, opened).not.toBe(true);
-      return { id, session: result.structuredContent.agentDevice.session };
-    });
-    const a = yield* connect("emulator-5554", "/work/a with spaces");
-    const b = yield* connect("emulator-5556", "/work/b");
-    expect(a.session).not.toBe(b.session);
-    expect(Object.fromEntries(bootedFrom)).toEqual({
-      "emulator-5554": "/work/a with spaces",
-      "emulator-5556": "/work/b",
-    });
-    const c = yield* start("/work/c");
-    const cLease = yield* holdLease(url, headers(c));
-    yield* open(c, "emulator-5558").pipe(Effect.ignore, Effect.forkScoped);
-    yield* Deferred.await(booting).pipe(Effect.timeout("2 seconds"));
-    yield* Fiber.interrupt(cLease);
-    yield* Deferred.await(bootInterrupted).pipe(Effect.timeout("2 seconds"));
-    yield* Fiber.interrupt(yield* holdLease(url, headers(a.id)));
-    yield* Deferred.await(hasReleased).pipe(Effect.timeout("2 seconds"));
-    expect(released).toEqual([a.session]);
-    expect((yield* client.del(url, { headers: headers(b.id) })).status).toBe(204);
-    expect(released).toEqual([a.session, b.session]);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+      };
+      expect((yield* post(initialize)).status).toBe(400);
+      expect((yield* post(initialize, undefined, "relative/root")).status).toBe(400);
+      expect(
+        (yield* post(initialize, undefined, undefined, {
+          "t3-device-workspace-root": encodeURIComponent(baseDir),
+        })).status,
+      ).toBe(400);
+      const start = Effect.fn(function* (workspaceRoot: string) {
+        const response = yield* post(initialize, undefined, workspaceRoot);
+        yield* response.text;
+        const id = response.headers["mcp-session-id"]!;
+        yield* post({ method: "notifications/initialized" }, id).pipe(
+          Effect.flatMap((reply) => reply.text),
+        );
+        return id;
+      });
+      const open = (id: string, deviceId: string) =>
+        post(
+          {
+            id: 2,
+            method: "tools/call",
+            params: {
+              name: "device_open",
+              arguments: { deviceId, platform: "android" },
+            },
+          },
+          id,
+        ).pipe(Effect.flatMap((reply) => reply.text));
+      const connect = Effect.fn(function* (deviceId: string, workspaceRoot: string) {
+        const id = yield* start(workspaceRoot);
+        const opened = yield* open(id, deviceId);
+        const result = JSON.parse(opened).result;
+        expect(result.isError, opened).not.toBe(true);
+        return { id, session: result.structuredContent.agentDevice.session };
+      });
+      const a = yield* connect("emulator-5554", "/work/a with spaces");
+      const b = yield* connect("emulator-5556", "/work/b");
+      expect(a.session).not.toBe(b.session);
+      expect(Object.fromEntries(bootedFrom)).toEqual({
+        "emulator-5554": "/work/a with spaces",
+        "emulator-5556": "/work/b",
+      });
+      const c = yield* start("/work/c");
+      const cLease = yield* holdLease(url, headers(c));
+      yield* open(c, "emulator-5558").pipe(Effect.ignore, Effect.forkScoped);
+      yield* Deferred.await(booting).pipe(Effect.timeout("2 seconds"));
+      yield* Fiber.interrupt(cLease);
+      yield* Deferred.await(bootInterrupted).pipe(Effect.timeout("2 seconds"));
+      yield* Fiber.interrupt(yield* holdLease(url, headers(a.id)));
+      yield* Deferred.await(hasReleased).pipe(Effect.timeout("2 seconds"));
+      expect(released).toEqual([a.session]);
+      expect((yield* client.del(url, { headers: headers(b.id) })).status).toBe(204);
+      expect(released).toEqual([a.session, b.session]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          FetchHttpClient.layer,
+        ),
+      ),
     ),
-  ),
 );
 
 const simlockHost = {
@@ -897,7 +914,7 @@ const buildEnvironment = (config: ServerConfig["Service"]) =>
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "device MCP state",
   (it) => {
-    it.effect("reads the tokens T3 Code saved in its secret store", () =>
+    realTest(it.effect)("reads the tokens T3 Code saved in its secret store", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -913,7 +930,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ServerSettings.layer.pipe(
               Layer.provide(ServerSecretStore.layer),
               Layer.provide(ManagedPolicy.layerTest(undefined)),
-              Layer.provide(Layer.fresh(freshDatabase)),
+              Layer.provide(Layer.fresh(Sqlite.layerMemory)),
               Layer.provide(Layer.succeed(ServerConfig, config)),
             ),
           ),
@@ -926,7 +943,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
-    it.effect("reads device tokens when another saved secret cannot be read", () =>
+    realTest(it.effect)("reads device tokens when another saved secret cannot be read", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -953,7 +970,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ServerSettings.layer.pipe(
               Layer.provide(ServerSecretStore.layer),
               Layer.provide(ManagedPolicy.layerTest(undefined)),
-              Layer.provide(Layer.fresh(freshDatabase)),
+              Layer.provide(Layer.fresh(Sqlite.layerMemory)),
               Layer.provide(Layer.succeed(ServerConfig, config)),
             ),
           ),
@@ -969,31 +986,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
-    it.effect("standaloneConfigurationLayer: uses the T3 state directory across server runs", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped();
-        const config = yield* resolveCliAuthConfig(
-          { baseDir: Option.some(baseDir) },
-          Option.none(),
-        );
-        const build = Effect.map(buildEnvironment(config), ({ scope, environment }) => ({
-          scope,
-          stateDir: environment.stateDir,
-        }));
-        const first = yield* build;
-        const second = yield* build;
-        expect(first.stateDir).toBe(second.stateDir);
-        expect(first.stateDir).toBe(config.stateDir);
-        yield* Scope.close(first.scope, Exit.void);
-        yield* Scope.close(second.scope, Exit.void);
-        expect(yield* fs.exists(first.stateDir)).toBe(true);
-      }),
+    realTest(it.effect)(
+      "standaloneConfigurationLayer: uses the T3 state directory across server runs",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped();
+          const config = yield* resolveCliAuthConfig(
+            { baseDir: Option.some(baseDir) },
+            Option.none(),
+          );
+          const build = Effect.map(buildEnvironment(config), ({ scope, environment }) => ({
+            scope,
+            stateDir: environment.stateDir,
+          }));
+          const first = yield* build;
+          const second = yield* build;
+          expect(first.stateDir).toBe(second.stateDir);
+          expect(first.stateDir).toBe(config.stateDir);
+          yield* Scope.close(first.scope, Exit.void);
+          yield* Scope.close(second.scope, Exit.void);
+          expect(yield* fs.exists(first.stateDir)).toBe(true);
+        }),
     );
   },
 );
 
-it.live("follows a symlinked settings file when its target is replaced", () =>
+realTest(it.live)("follows a symlinked settings file when its target is replaced", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -1026,61 +1045,66 @@ it.live("follows a symlinked settings file when its target is replaced", () =>
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
 )("host device configuration", (it) => {
-  it.effect("hides and rejects device_configure from agents without changing their tool list", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped();
-      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
-      yield* serveDeviceCore(devices).pipe(
-        Effect.provideService(ServerConfig, config),
-        Effect.scoped,
-        Effect.forkScoped,
-      );
-      const { port, token, hostToken } = yield* waitForHostEndpoint(
-        yield* deviceEndpointPath(config.stateDir),
-      );
-      const { send: agent } = yield* deviceSession(port, token, baseDir);
-      const rootless = yield* HttpClient.HttpClient.pipe(
-        Effect.flatMap((client) =>
-          client.execute(
-            HttpClientRequest.post(`http://127.0.0.1:${port}/mcp`, {
-              headers: {
-                authorization: `Bearer ${token}`,
-                accept: "application/json, text/event-stream",
-              },
-            }).pipe(
-              HttpClientRequest.bodyJsonUnsafe({
-                jsonrpc: "2.0",
-                id: 0,
-                method: "initialize",
-                params: {
-                  protocolVersion: "2025-06-18",
-                  capabilities: {},
-                  clientInfo: { name: "test", version: "1" },
+  realTest(it.effect)(
+    "hides and rejects device_configure from agents without changing their tool list",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir) },
+          Option.none(),
+        );
+        yield* serveDeviceCore(devices).pipe(
+          Effect.provideService(ServerConfig, config),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+        const { port, token, hostToken } = yield* waitForHostEndpoint(
+          yield* deviceEndpointPath(config.stateDir),
+        );
+        const { send: agent } = yield* deviceSession(port, token, baseDir);
+        const rootless = yield* HttpClient.HttpClient.pipe(
+          Effect.flatMap((client) =>
+            client.execute(
+              HttpClientRequest.post(`http://127.0.0.1:${port}/mcp`, {
+                headers: {
+                  authorization: `Bearer ${token}`,
+                  accept: "application/json, text/event-stream",
                 },
-              }),
+              }).pipe(
+                HttpClientRequest.bodyJsonUnsafe({
+                  jsonrpc: "2.0",
+                  id: 0,
+                  method: "initialize",
+                  params: {
+                    protocolVersion: "2025-06-18",
+                    capabilities: {},
+                    clientInfo: { name: "test", version: "1" },
+                  },
+                }),
+              ),
             ),
           ),
-        ),
-      );
-      expect(rootless.status).toBe(400);
-      const { send: host } = yield* deviceSession(port, hostToken, undefined);
-      const list = { id: 1, method: "tools/list" };
-      expect(JSON.stringify((yield* agent(list)).reply.result)).toBe(JSON.stringify(fixture));
-      expect(
-        (yield* host(list)).reply.result.tools.map((tool: { name: string }) => tool.name).sort(),
-      ).toEqual([...tools, "device_configure"].sort());
-      const configure = toolCall(2, "device_configure", enabledConfiguration);
-      expect((yield* agent(configure)).reply.error?.message).toContain("device_configure");
-      expect((yield* agent(configure, hostToken)).status).toBe(404);
-      expect((yield* host(configure, token)).status).toBe(404);
-      expect(
-        (yield* agent(toolCall(3, "device_screenshot"))).reply.result.content[0].text,
-      ).toContain("until a host configures the device server");
-    }).pipe(TestClock.withLive),
+        );
+        expect(rootless.status).toBe(400);
+        const { send: host } = yield* deviceSession(port, hostToken, undefined);
+        const list = { id: 1, method: "tools/list" };
+        expect(JSON.stringify((yield* agent(list)).reply.result)).toBe(JSON.stringify(fixture));
+        expect(
+          (yield* host(list)).reply.result.tools.map((tool: { name: string }) => tool.name).sort(),
+        ).toEqual([...tools, "device_configure"].sort());
+        const configure = toolCall(2, "device_configure", enabledConfiguration);
+        expect((yield* agent(configure)).reply.error?.message).toContain("device_configure");
+        expect((yield* agent(configure, hostToken)).status).toBe(404);
+        expect((yield* host(configure, token)).status).toBe(404);
+        expect(
+          (yield* agent(toolCall(3, "device_screenshot"))).reply.result.content[0].text,
+        ).toContain("until a host configures the device server");
+      }).pipe(TestClock.withLive),
   );
 
-  it.effect(
+  realTest(it.effect)(
     "round-trips materialized EAS and Simlock tokens without returning them or accepting invalid payloads",
     () =>
       Effect.gen(function* () {
@@ -1172,7 +1196,7 @@ it.layer(
       }).pipe(TestClock.withLive),
   );
 
-  it.effect.each(["host push", "T3 settings edit"] as const)(
+  realTest(it.effect.each(["host push", "T3 settings edit"] as const))(
     "%s serves enabled settings on the first call and stops the agent daemon and hosts on disable",
     (source) =>
       Effect.gen(function* () {

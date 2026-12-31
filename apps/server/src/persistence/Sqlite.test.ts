@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { realTest } from "../../testkit/realTest.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -138,7 +139,7 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
-  it.effect.each([BUILD_MIGRATION_HEAD - 1, BUILD_MIGRATION_HEAD])(
+  realTest(it.effect.each([BUILD_MIGRATION_HEAD - 1, BUILD_MIGRATION_HEAD]))(
     "does not migrate a T3 home a running server owns at upstream migration %i",
     (recorded) =>
       Effect.gen(function* () {
@@ -212,19 +213,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.provide(layerT3Home)),
   );
 
-  it.effect("sweeps stale fork reports when the server starts with a current schema", () =>
-    Effect.gen(function* () {
-      const { dbPath } = yield* ServerConfig.ServerConfig;
-      yield* migrateTo();
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO fork_report_sequences (message_id, report_sequence) VALUES ('gone', 1)`;
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        assert.isEmpty(yield* sql`SELECT 1 FROM fork_report_sequences`);
-      }).pipe(Effect.provide(SqlitePersistence.layerConfig));
-    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  realTest(it.effect)(
+    "sweeps stale fork reports when the server starts with a current schema",
+    () =>
+      Effect.gen(function* () {
+        const { dbPath } = yield* ServerConfig.ServerConfig;
+        yield* migrateTo();
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO fork_report_sequences (message_id, report_sequence) VALUES ('gone', 1)`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.isEmpty(yield* sql`SELECT 1 FROM fork_report_sequences`);
+        }).pipe(Effect.provide(SqlitePersistence.layerConfig));
+      }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 
   it.effect("opens a current T3 home while a running server owns it", () =>

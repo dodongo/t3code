@@ -311,34 +311,42 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
-it("runs fork tests instead of upstream tests when integrating untagged upstream commits", () => {
-  using project = launcherFixture();
-  project.write("packages/example/feature.test.ts", "export {};\n");
-  project.git("add", ".");
-  project.commit();
-  project.git("update-ref", "refs/remotes/upstream/main", "HEAD");
-  const result = project.run("", [], {}, "HEAD^");
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  const calls = project.calls().map(({ args }) => args);
-  expect(calls).toContainEqual(["exec", "node", "scripts/fork-tests.ts"]);
-  expect(calls.some(([command]) => command === "test")).toBe(false);
-});
+it(
+  "runs fork tests instead of upstream tests when integrating untagged upstream commits",
+  { tags: ["real"] },
+  () => {
+    using project = launcherFixture();
+    project.write("packages/example/feature.test.ts", "export {};\n");
+    project.git("add", ".");
+    project.commit();
+    project.git("update-ref", "refs/remotes/upstream/main", "HEAD");
+    const result = project.run("", [], {}, "HEAD^");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const calls = project.calls().map(({ args }) => args);
+    expect(calls).toContainEqual(["exec", "node", "scripts/fork-tests.ts"]);
+    expect(calls.some(([command]) => command === "test")).toBe(false);
+  },
+);
 
-it("uses the requested worker budget for changed tests and propagates failures", () => {
-  using project = launcherFixture();
-  const file = "packages/example/feature.test.ts";
-  project.write(file, "export {};\n");
-  const result = project.run("test", ["--concurrency", "3"]);
-  expect(result.status, result.stdout + result.stderr).toBe(1);
-  expect(project.calls().find(({ args }) => args[0] === "test")?.args).toEqual([
-    "test",
-    "run",
-    "--passWithNoTests",
-    "--fileParallelism",
-    "--maxWorkers=3",
-    file,
-  ]);
-});
+it(
+  "uses the requested worker budget for changed tests and propagates failures",
+  { tags: ["real"] },
+  () => {
+    using project = launcherFixture();
+    const file = "packages/example/feature.test.ts";
+    project.write(file, "export {};\n");
+    const result = project.run("test", ["--concurrency", "3"]);
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    expect(project.calls().find(({ args }) => args[0] === "test")?.args).toEqual([
+      "test",
+      "run",
+      "--passWithNoTests",
+      "--fileParallelism",
+      "--maxWorkers=3",
+      file,
+    ]);
+  },
+);
 
 it("reports a failing exec step with its output", () => {
   using project = launcherFixture();

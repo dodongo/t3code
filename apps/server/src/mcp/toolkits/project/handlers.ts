@@ -492,10 +492,7 @@ const launchesThread = McpToolAccess.startsThreads(
             yield* requireAdvertisedModel(provider, model);
           }
           const savedOptions =
-            requestedSelection.options === undefined &&
-            linkOrigin !== undefined &&
-            input.delegatedFrom !== undefined &&
-            projectSettings !== undefined
+            requestedSelection.options === undefined && projectSettings !== undefined
               ? savedModelOptions(projectSettings, provider, model)
               : undefined;
           if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };

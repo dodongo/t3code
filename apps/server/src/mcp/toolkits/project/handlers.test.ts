@@ -29,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as CompletionWatch from "../../../fork/CompletionWatch.ts";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { ClaudeProviderCapabilities } from "../../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
@@ -1324,6 +1325,7 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
     });
 
     yield* Effect.gen(function* () {
+      yield* (yield* CompletionWatch.CompletionWatch).start();
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const createdAt = "2026-01-01T00:00:00.000Z";
       yield* (yield* ProjectStore.ProjectStoreV2).apply({
@@ -1388,6 +1390,7 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
     }).pipe(Effect.provide(makeServer(false)));
 
     yield* Effect.gen(function* () {
+      yield* (yield* CompletionWatch.CompletionWatch).start();
       const resumed = yield* turnStarted(2);
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const child = yield* orchestrator.getThreadProjection(resumed.turn.threadId);

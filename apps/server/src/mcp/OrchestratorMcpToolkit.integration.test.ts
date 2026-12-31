@@ -36,6 +36,7 @@ import {
   materializeReplayTranscriptWorkspace,
 } from "@t3tools/provider-testing/replayTranscript";
 
+import { realTest } from "../../testkit/realTest.ts";
 import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -170,29 +171,31 @@ const client = McpSchema.McpServerClient.of({
 });
 
 describe("orchestrator MCP toolkit", () => {
-  it.live.each([
-    {
-      label: "distinct",
-      result: queuedFollowupResult,
-      latestSummary: queuedFollowupResult,
-      inheritContext: true,
-    },
-    { label: "identical", result: delegatedResult, latestSummary: null },
-    { label: "emoji", result: "😀", latestSummary: "😀" },
-    { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-    {
-      label: "queued cancellation",
-      result: queuedFollowupResult,
-      latestSummary: queuedFollowupResult,
-      cancelQueued: true,
-    },
-    {
-      label: "overlapping held cancellation",
-      result: queuedFollowupResult,
-      latestSummary: queuedFollowupResult,
-      cancelHeld: true,
-    },
-  ])("reports $label child results", (testCase) =>
+  realTest(
+    it.live.each([
+      {
+        label: "distinct",
+        result: queuedFollowupResult,
+        latestSummary: queuedFollowupResult,
+        inheritContext: true,
+      },
+      { label: "identical", result: delegatedResult, latestSummary: null },
+      { label: "emoji", result: "😀", latestSummary: "😀" },
+      { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
+      {
+        label: "queued cancellation",
+        result: queuedFollowupResult,
+        latestSummary: queuedFollowupResult,
+        cancelQueued: true,
+      },
+      {
+        label: "overlapping held cancellation",
+        result: queuedFollowupResult,
+        latestSummary: queuedFollowupResult,
+        cancelHeld: true,
+      },
+    ]),
+  )("reports $label child results", (testCase) =>
     Effect.gen(function* () {
       const { result, latestSummary, cancelQueued, cancelHeld, inheritContext } = testCase;
       const cwd = yield* ProviderReplayHarness.emptyWorkspace;

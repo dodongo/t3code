@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { realTest } from "../../testkit/realTest.ts";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 
 import { extractedTextPath } from "../attachmentPaths.ts";
@@ -26,7 +27,7 @@ const attachment = {
   sizeBytes: 4,
 };
 describe("question answer paths", () => {
-  it.effect("caps the extraction child heap despite NODE_OPTIONS", () =>
+  realTest(it.effect)("caps the extraction child heap despite NODE_OPTIONS", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const path = NodePath.join(config.attachmentsDir, "heap.docx");

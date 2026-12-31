@@ -334,6 +334,13 @@ export default defineConfig({
   },
   test: {
     ...testWorkerLimit(),
+    tags: [
+      {
+        name: "real",
+        description:
+          "Needs a real process, port, browser, on-disk database or wait. Fork pre-push skips it; scripts/fork-tests.ts --real runs it after landing.",
+      },
+    ],
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.
     env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", T3_CACHED_TEST_INCLUDE: "" },

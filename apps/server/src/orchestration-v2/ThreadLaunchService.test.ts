@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
+import { realTest } from "../../testkit/realTest.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -1000,110 +1001,115 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
   ),
 );
 
-it.live("launches a worktree request at the project root while T3 worktrees are off", () =>
-  withGitRepo("launch-worktrees-off-", ({ repo, git }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo, worktreeRefusal: "worktrees off" });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const worktree = { type: "worktree", baseRef: "main" } as const;
-      for (const workspaceStrategy of [
-        worktree,
-        { type: "worktree" } as const,
-        { type: "existing_worktree", worktreePath: `${repo}.worktrees/1` } as const,
-      ]) {
-        assert.deepEqual(
-          yield* launches.resolveClientWorkspaceStrategy({ projectId, workspaceStrategy }),
-          { type: "root" },
+realTest(it.live)(
+  "launches a worktree request at the project root while T3 worktrees are off",
+  () =>
+    withGitRepo("launch-worktrees-off-", ({ repo, git }) => {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo, worktreeRefusal: "worktrees off" });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const worktree = { type: "worktree", baseRef: "main" } as const;
+        for (const workspaceStrategy of [
+          worktree,
+          { type: "worktree" } as const,
+          { type: "existing_worktree", worktreePath: `${repo}.worktrees/1` } as const,
+        ]) {
+          assert.deepEqual(
+            yield* launches.resolveClientWorkspaceStrategy({ projectId, workspaceStrategy }),
+            { type: "root" },
+          );
+        }
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:worktrees-off",
+            message: "Fix the bug",
+            workspace: worktree,
+          }),
         );
-      }
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "command:launch:worktrees-off",
-          message: "Fix the bug",
-          workspace: worktree,
-        }),
-      );
-      const projection = yield* preparationSettled(launched.threadId);
-      assert.equal(projection.thread.worktreePath, null);
-      assert.notEqual(projection.runs[0]?.workspacePreparation?.type, "worktree");
-      const listed = yield* git.execute({
-        operation: "launch-test",
-        cwd: repo,
-        args: ["worktree", "list", "--porcelain"],
-      });
-      assert.equal(
-        listed.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length,
-        1,
-      );
-    }).pipe(Effect.provide(fixture.layer));
-  }),
+        const projection = yield* preparationSettled(launched.threadId);
+        assert.equal(projection.thread.worktreePath, null);
+        assert.notEqual(projection.runs[0]?.workspacePreparation?.type, "worktree");
+        const listed = yield* git.execute({
+          operation: "launch-test",
+          cwd: repo,
+          args: ["worktree", "list", "--porcelain"],
+        });
+        assert.equal(
+          listed.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length,
+          1,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );
 
-it.live("delegation pins a canonical skill deny list and nests without weakening it", () => {
-  return withGitRepo("launch-skill-policy-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const parent = yield* launches.launch(
-        launchInput({
-          command: "command:skill-policy-parent",
-          thread: "thread:skill-policy-parent",
-          message: "Delegate a task",
-        }),
-      );
-      const run = parent.projection.runs[0];
-      assert.isDefined(run);
-      assert.isNotNull(run.rootNodeId);
-      const command = {
-        type: "delegated_task.request",
-        commandId: CommandId.make("command:skill-policy-child"),
-        createdBy: "agent",
-        creationSource: "mcp",
-        parentThreadId: parent.threadId,
-        parentRunId: run.id,
-        parentNodeId: run.rootNodeId,
-        task: "Delegate within the policy",
-        delegationProfile: "worker",
-        deniedSkills: ["zeta", "private:skill", "zeta"],
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      } as const;
-      const started = yield* threads.dispatch(command);
-      const child = started.storedEvents.find(({ event }) => event.type === "thread.created")?.event
-        .threadId;
-      assert.isDefined(child);
-      const replay = yield* threads.dispatch({ ...command, deniedSkills: [] });
-      assert.isTrue(replay.replayed);
-      const childProjection = yield* threads.getThreadProjection(child);
-      assert.deepEqual(childProjection.thread.deniedSkills, ["private:skill", "zeta"]);
-      assert.equal(childProjection.thread.delegationProfile, "worker");
-      const childRun = childProjection.runs[0];
-      assert.isDefined(childRun);
-      assert.isNotNull(childRun.rootNodeId);
-      const nested = yield* threads.dispatch({
-        ...command,
-        commandId: CommandId.make("command:skill-policy-nested"),
-        parentThreadId: child,
-        parentRunId: childRun.id,
-        parentNodeId: childRun.rootNodeId,
-        delegationProfile: "reviewer",
-        deniedSkills: ["private:skill", "alpha"],
-      });
-      const nestedId = nested.storedEvents.find(({ event }) => event.type === "thread.created")
-        ?.event.threadId;
-      assert.isDefined(nestedId);
-      const nestedProjection = yield* threads.getThreadProjection(nestedId);
-      assert.deepEqual(nestedProjection.thread.deniedSkills, ["alpha", "private:skill", "zeta"]);
-      assert.equal(nestedProjection.thread.delegationProfile, "reviewer");
-      assert.notEqual(
-        nestedProjection.providerThreads[0]?.providerSessionId,
-        childProjection.providerThreads[0]?.providerSessionId,
-      );
-    }).pipe(Effect.provide(fixture.layer));
-  });
-});
+realTest(it.live)(
+  "delegation pins a canonical skill deny list and nests without weakening it",
+  () => {
+    return withGitRepo("launch-skill-policy-", ({ repo }) => {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const parent = yield* launches.launch(
+          launchInput({
+            command: "command:skill-policy-parent",
+            thread: "thread:skill-policy-parent",
+            message: "Delegate a task",
+          }),
+        );
+        const run = parent.projection.runs[0];
+        assert.isDefined(run);
+        assert.isNotNull(run.rootNodeId);
+        const command = {
+          type: "delegated_task.request",
+          commandId: CommandId.make("command:skill-policy-child"),
+          createdBy: "agent",
+          creationSource: "mcp",
+          parentThreadId: parent.threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId,
+          task: "Delegate within the policy",
+          delegationProfile: "worker",
+          deniedSkills: ["zeta", "private:skill", "zeta"],
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        } as const;
+        const started = yield* threads.dispatch(command);
+        const child = started.storedEvents.find(({ event }) => event.type === "thread.created")
+          ?.event.threadId;
+        assert.isDefined(child);
+        const replay = yield* threads.dispatch({ ...command, deniedSkills: [] });
+        assert.isTrue(replay.replayed);
+        const childProjection = yield* threads.getThreadProjection(child);
+        assert.deepEqual(childProjection.thread.deniedSkills, ["private:skill", "zeta"]);
+        assert.equal(childProjection.thread.delegationProfile, "worker");
+        const childRun = childProjection.runs[0];
+        assert.isDefined(childRun);
+        assert.isNotNull(childRun.rootNodeId);
+        const nested = yield* threads.dispatch({
+          ...command,
+          commandId: CommandId.make("command:skill-policy-nested"),
+          parentThreadId: child,
+          parentRunId: childRun.id,
+          parentNodeId: childRun.rootNodeId,
+          delegationProfile: "reviewer",
+          deniedSkills: ["private:skill", "alpha"],
+        });
+        const nestedId = nested.storedEvents.find(({ event }) => event.type === "thread.created")
+          ?.event.threadId;
+        assert.isDefined(nestedId);
+        const nestedProjection = yield* threads.getThreadProjection(nestedId);
+        assert.deepEqual(nestedProjection.thread.deniedSkills, ["alpha", "private:skill", "zeta"]);
+        assert.equal(nestedProjection.thread.delegationProfile, "reviewer");
+        assert.notEqual(
+          nestedProjection.providerThreads[0]?.providerSessionId,
+          childProjection.providerThreads[0]?.providerSessionId,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    });
+  },
+);
 
 it.live(
   "a worktree child of a thread at the root of a plain folder with more than 8 repositories gets a checkout",

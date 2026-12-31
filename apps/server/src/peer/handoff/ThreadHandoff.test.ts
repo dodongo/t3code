@@ -39,6 +39,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { realTest } from "../../../testkit/realTest.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -487,26 +488,28 @@ const makeLaptop = (
 
 const threadId = ThreadId.make("thread:laptop-login");
 
-it.effect("hides move targets and refuses handoff before contacting the destination", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-      const { handoff } = yield* makeLaptop((yield* Path.Path).join(root, "missing"), turns);
-      expect(yield* handoff.options(threadId)).toEqual({ options: [], scratch: false });
-      const failure = yield* Effect.flip(
-        handoff.start({
-          threadId,
-          environmentId: box.environmentId,
-          projectId: ProjectId.make("project:box"),
-        }),
-      );
-      expect(failure).toMatchObject({ reason: "refused", message: "worktrees off" });
-    }),
-  ).pipe(
-    Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")),
-    Effect.provide(layerTestHost),
-  ),
+realTest(it.effect)(
+  "hides move targets and refuses handoff before contacting the destination",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const { handoff } = yield* makeLaptop((yield* Path.Path).join(root, "missing"), turns);
+        expect(yield* handoff.options(threadId)).toEqual({ options: [], scratch: false });
+        const failure = yield* Effect.flip(
+          handoff.start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+          }),
+        );
+        expect(failure).toMatchObject({ reason: "refused", message: "worktrees off" });
+      }),
+    ).pipe(
+      Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")),
+      Effect.provide(layerTestHost),
+    ),
 );
 
 /** The laptop's thread: one finished turn about the bug, on the laptop's checkout. */

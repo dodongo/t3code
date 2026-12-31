@@ -6,6 +6,7 @@ import { openChromeRelay } from "./ChromeRelay.ts";
 
 it.each([true, false])(
   "isolates the page and only closes its target on explicit close (%s)",
+  { tags: ["real"] },
   async (explicit) => {
     const server = NodeNet.createServer().listen(0, "127.0.0.1");
     await NodeEvents.EventEmitter.once(server, "listening");

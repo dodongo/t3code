@@ -379,6 +379,10 @@ it.effect("holds another server's updater for the provider until its install end
     yield* sweep;
     const install = yield* Effect.forkChild(nextDay);
     yield* Deferred.await(installing);
+    const pendingSleeps = TestClock.testClockWith((clock) =>
+      Effect.sync(() => clock.stateUnsafe().sleeps.length),
+    );
+    const sleepsBeforeUpdate = yield* pendingSleeps;
     const update = yield* otherServer
       .withCommandLock({
         provider: ProviderDriverKind.make("antigravity"),
@@ -387,7 +391,10 @@ it.effect("holds another server's updater for the provider until its install end
         run: Effect.sync(() => events.push("updated")),
       })
       .pipe(Effect.forkChild({ startImmediately: true }));
-    yield* TestClock.withLive(Effect.sleep("100 millis"));
+    yield* TestClock.withLive(Effect.sleep("1 millis")).pipe(
+      Effect.andThen(pendingSleeps),
+      Effect.repeat({ until: (sleeps) => sleeps > sleepsBeforeUpdate }),
+    );
     assert.deepStrictEqual(events, []);
     yield* Deferred.succeed(finish, undefined);
     yield* Fiber.join(install);

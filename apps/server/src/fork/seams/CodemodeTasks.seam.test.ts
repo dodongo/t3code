@@ -36,13 +36,13 @@ import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import { OrchestratorDispatchError } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { makeCodemodeTasks } from "../mcp/codemodeTasks.ts";
 
 const stores = EventSink.layer.pipe(
   Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
-  Layer.provide(freshDatabase),
+  Layer.provide(Sqlite.layerMemory),
   Layer.provideMerge(
     Layer.effect(
       ForkHooks,
@@ -421,7 +421,7 @@ it.effect.each([
           stores,
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: scenario !== "disabled" }),
           EffectOutbox.layer,
-        ).pipe(Layer.provideMerge(freshDatabase)),
+        ).pipe(Layer.provideMerge(Sqlite.layerMemory)),
       ),
     ),
 );

@@ -36,11 +36,11 @@ import * as Workflows from "../../workflows/Workflows.ts";
 import * as WorkflowVisualization from "../mcp/workflowVisualization.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { layerInlineResults } from "../mcp/inlineResults.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 
 const stores = EventSink.layer.pipe(
   Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
-  Layer.provide(freshDatabase),
+  Layer.provide(Sqlite.layerMemory),
 );
 const tools = Layer.mergeAll(
   McpHttpServer.toolkitRegistration(

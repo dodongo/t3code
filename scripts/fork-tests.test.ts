@@ -36,10 +36,16 @@ it("selects fork registrations inside shared files, not neighboring upstream tes
     'const fixture = `it("fixture", run);`;',
     "const helper = (test) => test(state).pipe(provide);",
     'it("upstream too", run);',
+    'realTest(it.effect)("spawns", run);',
+    "realTest(it.effect.each([",
+    "  [1],",
+    ']))("spawns %s", run);',
+    'realTest(it.effect)("upstream spawn", run);',
   ].join("\n");
   const diff = [
     "+++ b/McpHttpServer.test.ts",
     "@@ -1,0 +2,6 @@",
+    "@@ -2,0 +9,4 @@",
     "+++ b/Chat.browser.test.tsx",
     "@@ -0,0 +3 @@",
     "+++ b/tool.contract.test.ts",
@@ -48,7 +54,7 @@ it("selects fork registrations inside shared files, not neighboring upstream tes
   assert.deepEqual(
     sharedForkTests(diff, () => source),
     {
-      locations: ["McpHttpServer.test.ts:2", "McpHttpServer.test.ts:5"],
+      locations: [2, 5, 9, 12].map((line) => `McpHttpServer.test.ts:${line}`),
       browserFiles: ["Chat.browser.test.tsx"],
       browserPatterns: ["replays .*"],
     },

@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -35,7 +36,7 @@ import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import { PreviewAgentActivity } from "../src/preview/PreviewAgentActivity.ts";
 import { ForkHooks } from "../src/fork/ForkHooks.ts";
 import { codexHistoryRejection } from "../src/fork/codexHistoryRejection.ts";
-import { freshDatabase } from "./FreshDatabase.ts";
+import * as Sqlite from "../src/persistence/Sqlite.ts";
 import { layerNoRepositoryGit } from "./NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
@@ -674,14 +675,19 @@ const unverifiedReplacementHarness = <A, E, R>(
               },
             },
             ProviderAdapterRegistry.layerFromAdapters(adapters),
-            { databaseLayer: freshDatabase, workspace: cwd, vcsProcessLayer: layerNoRepositoryGit },
+            {
+              databaseLayer: Sqlite.layerMemory,
+              workspace: cwd,
+              vcsProcessLayer: layerNoRepositoryGit,
+            },
           ),
         ),
+        Effect.raceFirst(Effect.forever(TestClock.adjust("100 millis"))),
       );
     }),
   );
 
-it.live("keeps recovering after the replacement session fails to open", () =>
+it.effect("keeps recovering after the replacement session fails to open", () =>
   Effect.gen(function* () {
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const failResumeOnce = yield* Ref.make(false);
@@ -737,7 +743,7 @@ it.live("keeps recovering after the replacement session fails to open", () =>
   }),
 );
 
-it.live.each([false, true])(
+it.effect.each([false, true])(
   "recovers saved oversized arguments only with native ownership (another writer: %s)",
   (anotherWriter) =>
     Effect.gen(function* () {
@@ -840,7 +846,7 @@ it.live.each([false, true])(
     }),
 );
 
-it.live.each([
+it.effect.each([
   "switch",
   "same model",
   "oversized arguments",

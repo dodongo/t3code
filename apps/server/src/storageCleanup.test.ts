@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
+import { realTest } from "../testkit/realTest.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
@@ -2757,27 +2758,29 @@ describe("deleted thread worktrees", () => {
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
-  it.effect("does not retry deleted worktrees on session stop when worktrees are refused", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW_MS);
-      const fixture = yield* cleanupWithoutWorktrees;
-      const owner = parent(fixture.worktree);
-      fixture.setDeletedThreads([owner]);
-      fixture.setThreads([]);
-      fixture.setOpenSessionCwd(fixture.worktree);
-      let startup: Effect.Success<typeof fixture.service.latestReport> = null;
-      yield* stopSessionAfterStartupSweep(
-        fixture,
-        owner.id,
-        Effect.gen(function* () {
-          fixture.setSessionLive(false);
-          startup = yield* fixture.service.latestReport;
-        }),
-      );
-      expect(yield* fixture.service.latestReport).toBe(startup);
-      expect(fixture.snapshotReads()).toBe(0);
-      expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
-    }).pipe(Effect.provide(cleanupTestLayer)),
+  realTest(it.effect)(
+    "does not retry deleted worktrees on session stop when worktrees are refused",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupWithoutWorktrees;
+        const owner = parent(fixture.worktree);
+        fixture.setDeletedThreads([owner]);
+        fixture.setThreads([]);
+        fixture.setOpenSessionCwd(fixture.worktree);
+        let startup: Effect.Success<typeof fixture.service.latestReport> = null;
+        yield* stopSessionAfterStartupSweep(
+          fixture,
+          owner.id,
+          Effect.gen(function* () {
+            fixture.setSessionLive(false);
+            startup = yield* fixture.service.latestReport;
+          }),
+        );
+        expect(yield* fixture.service.latestReport).toBe(startup);
+        expect(fixture.snapshotReads()).toBe(0);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
   it.effect("removes a deleted No project thread's scratch folder", () =>
@@ -3062,7 +3065,7 @@ describe("orphan worktree reports", () => {
 });
 
 describe("storage cleanup reports and local file policies", () => {
-  it.effect(
+  realTest(it.effect)(
     "keeps worktrees and leftover metadata on startup and manual cleanup when worktrees are refused",
     () =>
       runCleanupTest(
@@ -3117,7 +3120,7 @@ describe("storage cleanup reports and local file policies", () => {
       ),
   );
 
-  it.effect(
+  realTest(it.effect)(
     "ignores worktree policy changes but still schedules file cleanup when worktrees are refused",
     () =>
       runCleanupTest(

@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
+import { realTest } from "../../testkit/realTest.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { expect, it } from "@effect/vitest";
 
@@ -572,7 +573,7 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("looks up OpenAI's newest release again before an automatic update", () =>
+realTest(it.effect)("looks up OpenAI's newest release again before an automatic update", () =>
   Effect.gen(function* () {
     const newer = "0.164.0";
     const responses: Record<string, () => Response> = {
@@ -613,44 +614,46 @@ it.effect("looks up OpenAI's newest release again before an automatic update", (
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("names OpenAI's newest release only once this host's package is published", () =>
-  Effect.gen(function* () {
-    const responses = upstreamResponses("f".repeat(64));
-    const published = yield* makeHarness({ responses });
-    yield* published.installation.start;
-    yield* terminalState(published.installation);
-    const { baseDir } = published;
-    expect(yield* published.installation.latestRelease).toEqual({
-      version: upstreamVersion,
-      installable: true,
-    });
-    const partial = yield* makeHarness({
-      baseDir,
-      responses: {
-        ...responses,
-        [`${upstreamReleaseUrl}/codex-package_SHA256SUMS`]: () =>
-          new Response(`${"0".repeat(64)}  codex-package-x86_64-apple-darwin.tar.gz\n`),
-      },
-    });
-    expect(yield* partial.installation.latestRelease).toEqual({
-      version: upstreamVersion,
-      installable: false,
-    });
-    const latest = "https://registry.npmjs.org/@openai/codex/latest";
-    const unsupported = yield* makeHarness({
-      baseDir,
-      responses: { ...responses, [latest]: () => Response.json({ version: "0.1.0" }) },
-    });
-    expect(yield* unsupported.installation.latestRelease).toEqual({
-      version: "0.1.0",
-      installable: false,
-    });
-    const offline = yield* makeHarness({
-      baseDir,
-      responses: { ...responses, [latest]: () => new Response(null, { status: 503 }) },
-    });
-    expect(yield* offline.installation.latestRelease).toBeNull();
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+realTest(it.effect)(
+  "names OpenAI's newest release only once this host's package is published",
+  () =>
+    Effect.gen(function* () {
+      const responses = upstreamResponses("f".repeat(64));
+      const published = yield* makeHarness({ responses });
+      yield* published.installation.start;
+      yield* terminalState(published.installation);
+      const { baseDir } = published;
+      expect(yield* published.installation.latestRelease).toEqual({
+        version: upstreamVersion,
+        installable: true,
+      });
+      const partial = yield* makeHarness({
+        baseDir,
+        responses: {
+          ...responses,
+          [`${upstreamReleaseUrl}/codex-package_SHA256SUMS`]: () =>
+            new Response(`${"0".repeat(64)}  codex-package-x86_64-apple-darwin.tar.gz\n`),
+        },
+      });
+      expect(yield* partial.installation.latestRelease).toEqual({
+        version: upstreamVersion,
+        installable: false,
+      });
+      const latest = "https://registry.npmjs.org/@openai/codex/latest";
+      const unsupported = yield* makeHarness({
+        baseDir,
+        responses: { ...responses, [latest]: () => Response.json({ version: "0.1.0" }) },
+      });
+      expect(yield* unsupported.installation.latestRelease).toEqual({
+        version: "0.1.0",
+        installable: false,
+      });
+      const offline = yield* makeHarness({
+        baseDir,
+        responses: { ...responses, [latest]: () => new Response(null, { status: 503 }) },
+      });
+      expect(yield* offline.installation.latestRelease).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("keeps the managed install when an update fails its published checksum", () =>

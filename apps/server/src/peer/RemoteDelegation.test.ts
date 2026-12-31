@@ -1,3 +1,4 @@
+import { realTest } from "../../testkit/realTest.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1544,7 +1545,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect.each([false, true])(
+realTest(it.effect.each([false, true]))(
   "profiled delegation to a linked environment with main-only delegation %s",
   (mainOnly) =>
     Effect.scoped(
@@ -2364,7 +2365,7 @@ const stoppedThere = (
       ),
     );
 
-it.effect("replays a recorded remote task after the parent becomes coordinator", () =>
+realTest(it.effect)("replays a recorded remote task after the parent becomes coordinator", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { a, thread } = yield* setupDelegation();
@@ -2378,7 +2379,7 @@ it.effect("replays a recorded remote task after the parent becomes coordinator",
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("blocks coordinator follow-ups before sending to its remote child", () =>
+realTest(it.effect)("blocks coordinator follow-ups before sending to its remote child", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { a, thread } = yield* setupDelegation({ startRemote: true });

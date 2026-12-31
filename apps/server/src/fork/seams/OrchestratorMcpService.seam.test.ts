@@ -1,4 +1,4 @@
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -60,7 +60,7 @@ const scope: McpInvocationScope = {
 };
 
 const serviceDependencies = Layer.mergeAll(
-  freshDatabase,
+  Sqlite.layerMemory,
   layerServerConfig,
   Digest.layerWebCrypto,
   SecureRandom.layerWebCrypto,

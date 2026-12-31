@@ -399,21 +399,24 @@ export const createOxlintRuleHarness = (
     valid(name, source) {
       const { batch, caseIndex } = registerCase(source);
       describe(name, () => {
-        it.effect("passes", () => evaluateBatchCase(batch, caseIndex));
+        it.effect("passes", () => evaluateBatchCase(batch, caseIndex), { tags: ["real"] });
       });
     },
     invalid(name, source, assertion) {
       const { batch, caseIndex } = registerCase(source);
       describe(name, () => {
-        it.effect("reports the rule diagnostic", () =>
-          expectFailure(evaluateBatchCase(batch, caseIndex)).pipe(
-            Effect.tap((output) =>
-              Effect.sync(() => {
-                assert.match(output, new RegExp(diagnosticRuleName));
-                assertion?.(output);
-              }),
+        it.effect(
+          "reports the rule diagnostic",
+          () =>
+            expectFailure(evaluateBatchCase(batch, caseIndex)).pipe(
+              Effect.tap((output) =>
+                Effect.sync(() => {
+                  assert.match(output, new RegExp(diagnosticRuleName));
+                  assertion?.(output);
+                }),
+              ),
             ),
-          ),
+          { tags: ["real"] },
         );
       });
     },

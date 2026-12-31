@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -15,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
+import { layerPrintingSpawner, printing } from "../../testkit/PrintingSpawner.ts";
 import { makeReadUsageBudget, readUsageBudget } from "./usageBudget.ts";
 
 const STATUS = {
@@ -29,12 +29,6 @@ const STATUS = {
   overrideUntil: null,
   cacheHitPercent: 81.4,
 };
-
-const printing = (stdout: string, exitCode = 0, stderr = "") => [
-  process.execPath,
-  "-e",
-  `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${exitCode};`,
-];
 
 const source: UsageSource = {
   fingerprint: { provider: "claude", hostId: "local", resolvedHomePath: "home", volumeId: "vol" },
@@ -83,7 +77,7 @@ const read = (overrides: Partial<UsageSummary>) =>
   TestClock.setTime(Date.parse(summary.readAt)).pipe(
     Effect.andThen(readUsageBudget(command, () => Effect.succeed({ ...summary, ...overrides }))),
     DateTime.withCurrentZoneNamed("UTC"),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(layerPrintingSpawner),
   );
 
 describe("readUsageBudget", () => {
@@ -121,7 +115,7 @@ describe("readUsageBudget", () => {
       );
       expect(scans).toBe(3);
       expect(disabled).toBeNull();
-    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(layerPrintingSpawner)),
   );
 
   it.effect(
@@ -163,8 +157,8 @@ describe("readUsageBudget", () => {
         const [error] = yield* Effect.all([Effect.flip(stalled), TestClock.adjust("5 seconds")], {
           concurrency: 2,
         });
-        expect(error.detail).toBe(`${process.execPath} did not finish`);
-      }).pipe(DateTime.withCurrentZoneNamed("UTC"), Effect.provide(NodeServices.layer)),
+        expect(error.detail).toBe(`print did not finish`);
+      }).pipe(DateTime.withCurrentZoneNamed("UTC"), Effect.provide(layerPrintingSpawner)),
   );
 
   it.effect("uses the command only for limits, not spend, coverage, reset or cache rate", () =>
@@ -239,13 +233,13 @@ describe("readUsageBudget", () => {
         ),
       );
       expect(error.detail).toBe("usage scan failed");
-    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(layerPrintingSpawner)),
   );
 
   it.effect("reads no budget when no command is set", () =>
     Effect.gen(function* () {
       expect(yield* readUsageBudget([], noScan)).toBeNull();
-    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(layerPrintingSpawner)),
   );
 
   it.effect("fails with the command's stderr when it exits with an error", () =>
@@ -253,14 +247,14 @@ describe("readUsageBudget", () => {
       const error = yield* Effect.flip(
         readUsageBudget(printing("", 1, "config is invalid\n"), noScan),
       );
-      expect(error.detail).toBe(`${process.execPath} exited with 1: config is invalid`);
-    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
+      expect(error.detail).toBe(`print exited with 1: config is invalid`);
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(layerPrintingSpawner)),
   );
 
   it.effect("fails when the command prints an unknown status", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(readUsageBudget(printing(`{"state":"calm"}`), noScan));
-      expect(error.detail).toBe(`${process.execPath} printed an unknown status`);
-    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
+      expect(error.detail).toBe(`print printed an unknown status`);
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(layerPrintingSpawner)),
   );
 });

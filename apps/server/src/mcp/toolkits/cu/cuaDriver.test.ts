@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { realTest } from "../../../../testkit/realTest.ts";
 import * as CuaDriver from "./cuaDriver.ts";
 
 const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cua-driver-"));
@@ -15,7 +16,7 @@ afterEach(() => {
   NodeFS.rmSync(directory, { recursive: true, force: true });
 });
 
-it.live("call reports a timeout separately from a rejection", () =>
+realTest(it.live)("call reports a timeout separately from a rejection", () =>
   Effect.gen(function* () {
     NodeFS.writeFileSync(
       NodePath.join(directory, "cua-driver"),

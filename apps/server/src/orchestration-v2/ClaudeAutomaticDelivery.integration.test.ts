@@ -39,7 +39,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -435,7 +435,7 @@ it.effect.each(deliveries)(
             { name: "claude-automatic-delivery" },
             ProviderAdapterRegistry.layerSingle(adapter),
             {
-              databaseLayer: freshDatabase,
+              databaseLayer: Sqlite.layerMemory,
               runEffectWorker: false,
               workspace: cwd,
               vcsProcessLayer: layerNoRepositoryGit,
@@ -721,7 +721,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
           { name: "claude-cancelled-continuation" },
           registry,
           {
-            databaseLayer: freshDatabase,
+            databaseLayer: Sqlite.layerMemory,
             runEffectWorker: false,
             workspace: cwd,
             vcsProcessLayer: layerNoRepositoryGit,
@@ -1088,7 +1088,7 @@ it.effect.each([
           { name: "claude-unread-steer" },
           ProviderAdapterRegistry.layerSingle(adapter),
           {
-            databaseLayer: freshDatabase,
+            databaseLayer: Sqlite.layerMemory,
             runEffectWorker: false,
             workspace: cwd,
             vcsProcessLayer: layerNoRepositoryGit,
@@ -1349,7 +1349,7 @@ const exitWhileIdle = (options: {
             { name: "claude-idle-exit-awaited-task" },
             registry,
             {
-              databaseLayer: freshDatabase,
+              databaseLayer: Sqlite.layerMemory,
               runEffectWorker: false,
               workspace: cwd,
               vcsProcessLayer: layerNoRepositoryGit,

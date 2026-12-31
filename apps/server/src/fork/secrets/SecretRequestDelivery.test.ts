@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
+import { realTest } from "../../../testkit/realTest.ts";
 import * as SecretPipe from "../../secrets/secretPipe.ts";
 import { BROWSER_VALUE_TTL_MS } from "./SecretRequestDelivery.ts";
 import {
@@ -96,7 +97,7 @@ it.effect("nothing a user types is ever written to the secret store", () =>
   ),
 );
 
-it.effect("a display pipe reports closure only after its writer finishes", () =>
+realTest(it.effect)("a display pipe reports closure only after its writer finishes", () =>
   Effect.gen(function* () {
     if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
     const fs = yield* FileSystem.FileSystem;
@@ -133,7 +134,7 @@ it.effect("a display pipe reports closure only after its writer finishes", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a file request streams its value once through an owner-only pipe", () =>
+realTest(it.effect)("a file request streams its value once through an owner-only pipe", () =>
   Effect.gen(function* () {
     if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
     const fs = yield* FileSystem.FileSystem;
@@ -171,59 +172,63 @@ it.effect("a file request streams its value once through an owner-only pipe", ()
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a fields request keeps each value apart and delivers one one-use pipe per field", () =>
-  Effect.gen(function* () {
-    if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
-    yield* withService(
-      ({ service, stored, dispatched }) =>
-        Effect.gen(function* () {
-          const answer = (values: Record<string, string>) =>
-            service.answer({ threadId, turnItemId, answer: { type: "save", values } });
-          // An older client answers with one secret; a partial answer is just as wrong.
-          for (const wrong of [
-            service.answer({ threadId, turnItemId, answer: { type: "save", secret: "pw" } }),
-            answer({ email: "qa@acme.dev" }),
-            answer({ email: "qa@acme.dev", password: "pw", extra: "x" }),
-          ]) {
-            assert.equal((yield* wrong.pipe(Effect.flip)).reason, "fields_mismatch");
-          }
-          assert.deepEqual(valuesOf(stored), []);
-          // A failed record removes every field's value, not just the first.
-          const failed = yield* answer({ email: "qa@acme.dev", password: "pw" }).pipe(Effect.flip);
-          assert.equal(failed.reason, "record_failed");
-          assert.deepEqual(valuesOf(stored), []);
+realTest(it.effect)(
+  "a fields request keeps each value apart and delivers one one-use pipe per field",
+  () =>
+    Effect.gen(function* () {
+      if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+      yield* withService(
+        ({ service, stored, dispatched }) =>
+          Effect.gen(function* () {
+            const answer = (values: Record<string, string>) =>
+              service.answer({ threadId, turnItemId, answer: { type: "save", values } });
+            // An older client answers with one secret; a partial answer is just as wrong.
+            for (const wrong of [
+              service.answer({ threadId, turnItemId, answer: { type: "save", secret: "pw" } }),
+              answer({ email: "qa@acme.dev" }),
+              answer({ email: "qa@acme.dev", password: "pw", extra: "x" }),
+            ]) {
+              assert.equal((yield* wrong.pipe(Effect.flip)).reason, "fields_mismatch");
+            }
+            assert.deepEqual(valuesOf(stored), []);
+            // A failed record removes every field's value, not just the first.
+            const failed = yield* answer({ email: "qa@acme.dev", password: "pw" }).pipe(
+              Effect.flip,
+            );
+            assert.equal(failed.reason, "record_failed");
+            assert.deepEqual(valuesOf(stored), []);
 
-          yield* answer({ email: "qa@acme.dev", password: "hunter2" });
-          assert.include(dispatched[0] as object, { secretStatus: "saved", delivery: "file" });
-          assert.deepEqual((dispatched[0] as { fields?: unknown }).fields, [
+            yield* answer({ email: "qa@acme.dev", password: "hunter2" });
+            assert.include(dispatched[0] as object, { secretStatus: "saved", delivery: "file" });
+            assert.deepEqual((dispatched[0] as { fields?: unknown }).fields, [
+              { name: "email", label: "Email" },
+              { name: "password", label: "Password" },
+            ]);
+            assert.notInclude(JSON.stringify(dispatched), "hunter2");
+            const saved = yield* service.saveToFile({ threadId, turnItemId });
+            assert.isTrue("files" in saved);
+            const files = "files" in saved ? saved.files : {};
+            assert.deepEqual(Object.keys(files), ["email", "password"]);
+            assert.equal(yield* fs.readFileString(files.email ?? ""), "qa@acme.dev");
+            assert.equal(yield* fs.readFileString(files.password ?? ""), "hunter2");
+            assert.deepEqual(valuesOf(stored), []);
+          }),
+        {
+          delivery: "file",
+          directory,
+          failedRecords: 1,
+          fields: [
             { name: "email", label: "Email" },
             { name: "password", label: "Password" },
-          ]);
-          assert.notInclude(JSON.stringify(dispatched), "hunter2");
-          const saved = yield* service.saveToFile({ threadId, turnItemId });
-          assert.isTrue("files" in saved);
-          const files = "files" in saved ? saved.files : {};
-          assert.deepEqual(Object.keys(files), ["email", "password"]);
-          assert.equal(yield* fs.readFileString(files.email ?? ""), "qa@acme.dev");
-          assert.equal(yield* fs.readFileString(files.password ?? ""), "hunter2");
-          assert.deepEqual(valuesOf(stored), []);
-        }),
-      {
-        delivery: "file",
-        directory,
-        failedRecords: 1,
-        fields: [
-          { name: "email", label: "Email" },
-          { name: "password", label: "Password" },
-        ],
-      },
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
+          ],
+        },
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a pasted secret streams once through a pipe, with no card", () =>
+realTest(it.effect)("a pasted secret streams once through a pipe, with no card", () =>
   Effect.gen(function* () {
     if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
     const fs = yield* FileSystem.FileSystem;

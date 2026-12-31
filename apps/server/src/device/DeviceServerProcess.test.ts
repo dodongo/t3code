@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
 
+import { realTest } from "../../testkit/realTest.ts";
 import { runCliWith } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import { DeviceServerProcess, layerDeviceServerProcess } from "./DeviceClientRemote.ts";
@@ -73,7 +74,7 @@ const spawn = (executable: boolean, stateDirName: "dev" | "userdata") =>
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
 )("DeviceServerProcess", (it) => {
-  it.effect.each(["dev", "userdata"] as const)(
+  realTest(it.effect.each(["dev", "userdata"] as const))(
     "starts a device server in the %s state directory of a single-executable T3 Code",
     (stateDirName) =>
       Effect.gen(function* () {

@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
+import { realTest } from "../../testkit/realTest.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
@@ -652,7 +653,7 @@ describe("HtmlRender", () => {
   describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "active theme defaulting in preview",
     () => {
-      it.live(
+      realTest(it.live)(
         "defaults preview appearance and colors to the active theme, with explicit override",
         () =>
           Effect.gen(function* () {

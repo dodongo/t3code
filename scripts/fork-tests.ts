@@ -6,6 +6,7 @@
 // package.json's engines and stops a run that goes idle.
 //
 //   node scripts/fork-tests.ts          the fork's own tests, as pre-push runs them
+//   node scripts/fork-tests.ts --real   the fork's tests tagged "real", which pre-push skips
 //   node scripts/fork-tests.ts --sync   also upstream's quick tests for fork-changed files
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -17,6 +18,8 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 
 /** Wall-clock budget for the whole run. A slower run fails the push. */
 export const gateBudgetMs = 60_000;
+/** Budget for the tests tagged "real", which run after landing. */
+export const realBudgetMs = 300_000;
 /** Per-test limit, stretched only while the machine is overloaded. */
 export const gateTestLimitMs = 2_000;
 const gateIdleLimitMs = 30_000;
@@ -71,12 +74,19 @@ export function sharedForkTests(diff: string, read: (file: string) => string) {
     new Visitor({
       CallExpression({ callee, arguments: args }) {
         if (args.length < 2) return;
-        const factory = callee.type === "CallExpression" ? callee.callee : callee;
+        const wrapped =
+          callee.type === "CallExpression" &&
+          callee.callee.type === "Identifier" &&
+          callee.callee.name === "realTest"
+            ? callee.arguments[0]
+            : callee;
+        if (wrapped === undefined) return;
+        const factory = wrapped.type === "CallExpression" ? wrapped.callee : wrapped;
         const name = source.slice(factory.start, factory.end);
         if (!/^(?:it|test)(?:\.(?:effect|live|scoped))?(?:\.(?:each|skipIf|runIf))?$/.test(name))
           return;
         if (name.endsWith(".each") || name.endsWith(".skipIf") || name.endsWith(".runIf")) {
-          if (callee === factory) return;
+          if (wrapped === factory) return;
         }
         const first = lineAt(factory.start);
         const last = lineAt(callee.end);
@@ -232,13 +242,12 @@ async function runTests(
   idleLimitMs: number,
   stop?: AbortSignal,
 ): Promise<number> {
-  using databaseRoot = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-db-"));
   return await new Promise<number>((resolve, reject) => {
     const child = NodeChildProcess.spawn(NodePath.join(root, "node_modules/.bin/vp"), args, {
       cwd: root,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...env, FORK_TEST_DB_ROOT: databaseRoot.path },
+      env,
     });
     child.on("error", reject);
     const killGroup = () => {
@@ -345,7 +354,10 @@ async function runSync(base: string, forkFiles: ReadonlyArray<string>): Promise<
 
 async function main(argv: ReadonlyArray<string>): Promise<number> {
   const sync = argv.length === 1 && argv[0] === "--sync";
-  if (argv.length > 0 && !sync) throw new Error("Usage: node scripts/fork-tests.ts [--sync]");
+  const real = argv.length === 1 && argv[0] === "--real";
+  if (argv.length > 0 && !sync && !real)
+    throw new Error("Usage: node scripts/fork-tests.ts [--sync | --real]");
+  const budgetMs = real ? realBudgetMs : gateBudgetMs;
   requireEnginesNode();
   const started = performance.now();
   const base = gitOutput(["merge-base", "HEAD", "upstream/main"]).trim();
@@ -358,8 +370,11 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
     gitOutput(["diff", "--diff-filter=M", "-U0", base, "HEAD", "--", "*.test.*"]),
     (file) => NodeFS.readFileSync(NodePath.join(root, file), "utf8"),
   );
-  const budget = AbortSignal.timeout(gateBudgetMs);
-  const env = { ...testEnvironment(process.env), FORK_TEST_LIMIT_MS: String(gateTestLimitMs) };
+  const budget = AbortSignal.timeout(budgetMs);
+  const env = {
+    ...testEnvironment(process.env),
+    ...(real ? {} : { FORK_TEST_LIMIT_MS: String(gateTestLimitMs) }),
+  };
   const run = (workers: number, filters: ReadonlyArray<string>) =>
     runTests(
       [
@@ -369,6 +384,7 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
         "--fileParallelism",
         "--pool=threads",
         `--maxWorkers=${workers}`,
+        `--tagsFilter=${real ? "real" : "!real"}`,
         ...filters,
       ],
       env,
@@ -388,7 +404,7 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (budget.aborted) {
     console.error(
-      `fork-tests: the fork's ${files.length} test files ran past the ${gateBudgetMs / 1000} s budget; make the slowest ones faster.`,
+      `fork-tests: the fork's ${files.length} test files ran past the ${budgetMs / 1000} s budget; make the slowest ones faster.`,
     );
     return 1;
   }

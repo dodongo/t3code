@@ -17,13 +17,14 @@ import {
   makeCapturingCodexAdapter,
   type CapturedTurn,
 } from "../../../testkit/CapturingCodexAdapter.ts";
-import { layerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
+import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
+import { emptyWorkspace, layerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { layerSingle } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { Scheduler } from "../../scheduling/Scheduler.ts";
 import { makeAutomationSnooze } from "../automationSnooze.ts";
 import { ForkHooks } from "../ForkHooks.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 
 const automationThread = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -67,6 +68,8 @@ const automationThread = Effect.gen(function* () {
   const adapter = makeCapturingCodexAdapter(turns, { response: "Done", modelSelection });
   const runtime = layerWithRegistry({ name: "automation-snooze" }, layerSingle(adapter), {
     databaseLayer: Layer.succeed(SqlClient.SqlClient, sql),
+    workspace: yield* emptyWorkspace,
+    vcsProcessLayer: layerNoRepositoryGit,
   }).pipe(
     Layer.provide(
       Layer.succeed(ForkHooks, { ...hooks, automationSnooze: { start, schedulesChanged } }),
@@ -159,7 +162,7 @@ const automationThread = Effect.gen(function* () {
   }).pipe(Effect.provide(yield* Layer.build(runtime)));
 });
 
-const layerTest = Layer.merge(freshDatabase, ForkHooks.noop);
+const layerTest = Layer.merge(Sqlite.layerMemory, ForkHooks.noop);
 
 it.live("snoozes a visited automation thread and tracks its first deadline", () =>
   Effect.gen(function* () {

@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import { realTest } from "../../../testkit/realTest.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { layerCheckpointDiffs } from "../live.ts";
@@ -49,7 +50,7 @@ const makeRepositories = Effect.gen(function* () {
   return { cwd, driver, git, nested, trackNested, writeTextFile };
 });
 
-it.effect("records a nested checkout's branch after the outer repository switches", () =>
+realTest(it.effect)("records a nested checkout's branch after the outer repository switches", () =>
   Effect.gen(function* () {
     const { cwd, driver, git, trackNested, writeTextFile } = yield* makeRepositories;
     const beforeSwitch = CheckpointRef.make("refs/t3/checkpoints/before-outer-switch");
@@ -70,7 +71,7 @@ it.effect("records a nested checkout's branch after the outer repository switche
   }).pipe(Effect.scoped, Effect.provide(layerTest.pipe(Layer.provideMerge(layerCheckpointDiffs)))),
 );
 
-it.effect.each(["live", "noop"] as const)("uses %s checkpoint diff hooks", (mode) =>
+realTest(it.effect.each(["live", "noop"] as const))("uses %s checkpoint diff hooks", (mode) =>
   Effect.gen(function* () {
     const { cwd, driver, git, nested, trackNested, writeTextFile } = yield* makeRepositories;
     yield* trackNested;

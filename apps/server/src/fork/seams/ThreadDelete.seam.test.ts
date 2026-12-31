@@ -19,7 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { ServerConfig } from "../../config.ts";
@@ -48,7 +48,7 @@ const layerTest = ProviderReplayHarness.layerWithRegistry(
   ProviderAdapterRegistry.layerFromAdapters([adapterFor(instanceId)]),
   {
     runEffectWorker: false,
-    databaseLayer: freshDatabase,
+    databaseLayer: Sqlite.layerMemory,
     workspace: "/work/app",
     vcsProcessLayer: layerNoRepositoryGit,
   },
@@ -155,7 +155,11 @@ const layerDeleteWorker = (home: string, purged: Queue.Queue<ThreadId>) =>
   ProviderReplayHarness.layerWithRegistry(
     { name: "thread-delete-worker" },
     ProviderAdapterRegistry.layerFromAdapters([adapterFor(claudeInstanceId)]),
-    { databaseLayer: freshDatabase, workspace: "/work/app", vcsProcessLayer: layerNoRepositoryGit },
+    {
+      databaseLayer: Sqlite.layerMemory,
+      workspace: "/work/app",
+      vcsProcessLayer: layerNoRepositoryGit,
+    },
   ).pipe(
     Layer.provide(
       Layer.effect(

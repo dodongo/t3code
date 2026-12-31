@@ -5,9 +5,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { realTest } from "../../../testkit/realTest.ts";
 import { sampleClaudePrompt } from "./promptSuggestion.ts";
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+realTest(it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32"))(
   "caches the history before the instruction and reads the final streamed result",
   () =>
     Effect.gen(function* () {

@@ -17,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
-import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -72,7 +72,7 @@ const makeLayer = (options: {
   readonly calls: Array<string>;
   readonly available?: () => boolean;
 }) => {
-  const databaseLayer = Layer.fresh(freshDatabase);
+  const databaseLayer = Layer.fresh(Sqlite.layerMemory);
   const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3-pushed-branches-" });
   const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const settings = ServerSettings.layerTest();

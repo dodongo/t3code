@@ -40,6 +40,7 @@ import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { layerPrintingSpawner } from "../../testkit/PrintingSpawner.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -169,7 +170,7 @@ const layerCloudManagedEndpointRuntime = Layer.succeed(
 );
 
 const layerRoot = Layer.mergeAll(
-  NodeServices.layer,
+  Layer.merge(NodeServices.layer, layerPrintingSpawner),
   NodeCrypto.layer,
   layerOfflineHttpClient,
   FeatureFlags.layer,

@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
+import { realTest } from "../../testkit/realTest.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -108,32 +109,34 @@ const mutations = [
   { type: "viewport", setting: { _tag: "fill" } },
 ];
 
-it.effect.each([
-  {
-    hasOperateScope: false,
-    interactive: true,
-    userAgent: "Mozilla/5.0 (Macintosh)",
-    quality: "",
-    mobile: false,
-    expectedQuality: 70,
-  },
-  {
-    hasOperateScope: true,
-    interactive: true,
-    userAgent: "Mozilla/5.0 (iPhone) Mobile/15E148",
-    quality: "",
-    mobile: true,
-    expectedQuality: 78,
-  },
-  {
-    hasOperateScope: true,
-    interactive: false,
-    userAgent: "Mozilla/5.0 (Linux; Android 15)",
-    quality: "&quality=42",
-    mobile: true,
-    expectedQuality: 42,
-  },
-])("streams frames and acks while gating page mutations (%s)", (client) =>
+realTest(
+  it.effect.each([
+    {
+      hasOperateScope: false,
+      interactive: true,
+      userAgent: "Mozilla/5.0 (Macintosh)",
+      quality: "",
+      mobile: false,
+      expectedQuality: 70,
+    },
+    {
+      hasOperateScope: true,
+      interactive: true,
+      userAgent: "Mozilla/5.0 (iPhone) Mobile/15E148",
+      quality: "",
+      mobile: true,
+      expectedQuality: 78,
+    },
+    {
+      hasOperateScope: true,
+      interactive: false,
+      userAgent: "Mozilla/5.0 (Linux; Android 15)",
+      quality: "&quality=42",
+      mobile: true,
+      expectedQuality: 42,
+    },
+  ]),
+)("streams frames and acks while gating page mutations (%s)", (client) =>
   Effect.gen(function* () {
     const { hasOperateScope, interactive, userAgent, quality, mobile, expectedQuality } = client;
     const canOperate = hasOperateScope && interactive;

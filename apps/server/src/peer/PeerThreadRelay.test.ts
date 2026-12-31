@@ -41,6 +41,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as TestClock from "effect/testing/TestClock";
 
+import { realTest } from "../../testkit/realTest.ts";
 import { decodeMobileDetail } from "../../../../packages/contracts/src/fork/mobile-compat/response-codecs.test-support.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
@@ -549,83 +550,85 @@ it.effect("streams linked text ticks as text-delta when the client opts in", () 
 
 const encodeClientDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 
-it.effect("preserves browser delivery between peers and encodes it for stable mobile", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const item = {
-        type: "secret_request",
-        id: boxItem,
-        threadId: boxThread,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        status: "cancelled",
-        title: "Secret request",
-        label: "Sign-in code",
-        reason: "Sign in",
-        delivery: "browser",
-        secretStatus: "cancelled",
-        startedAt: null,
-        completedAt: null,
-        updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-      } satisfies OrchestrationV2TurnItem;
-      const b = yield* serveBox({ turnItems: [item] });
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "read-only");
-      const expected = { id: boxItem, delivery: "browser" };
-      const history = yield* a.relay.historyPage({
-        ...input,
-        cursor: encodeThreadHistoryCursor({
-          snapshotSequence: b.snapshotSequence,
-          sourceThreadId: boxThread,
-          sourceItemId: boxItem,
-          position: 0,
-          inclusive: true,
-        }),
-      });
-      expect(history).toMatchObject({ items: [{ item: expected }] });
-      const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-      const sub = yield* a.relay.subscribe({ ...input, ifSnapshotMatches: null }).pipe(
-        Stream.filter((entry) => entry.kind === "snapshot" || entry.kind === "event"),
-        Stream.runForEach((entry) => Queue.offer(received, entry)),
-        Effect.forkScoped,
-      );
-      const snapshot = yield* Queue.take(received);
-      expect(snapshot).toMatchObject({
-        kind: "snapshot",
-        projection: { visibleTurnItems: [{ item: expected }] },
-      });
-      if (snapshot.kind !== "snapshot" || !snapshot.snapshotHash) {
-        throw new Error("Missing linked snapshot hash");
-      }
-      expect(
-        yield* a.relay
-          .subscribe({ ...input, ifSnapshotMatches: snapshot.snapshotHash })
-          .pipe(Stream.take(1), Stream.runCollect),
-      ).toEqual([{ kind: "synchronized" }]);
-      const updatedAt = DateTime.makeUnsafe("2026-01-01T00:00:01.000Z");
-      yield* b.publish({
-        id: EventId.make("event:browser-secret"),
-        type: "turn-item.updated",
-        threadId: boxThread,
-        occurredAt: updatedAt,
-        payload: { ...item, updatedAt },
-      });
-      expect(yield* Queue.take(received)).toMatchObject({
-        kind: "event",
-        event: { type: "turn-item.updated", payload: expected },
-      });
-      yield* Fiber.interrupt(sub);
-      const detail = yield* a.relay.item({ ...input, itemId: boxItem });
-      expect(detail).toMatchObject({ item: { id: boxItem, delivery: "browser" } });
-      const wire = encodeClientDetail(detail);
-      expect(decodeMobileDetail(wire)).toMatchObject({
-        item: { id: boxItem, type: "secret_request" },
-      });
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+realTest(it.effect)(
+  "preserves browser delivery between peers and encodes it for stable mobile",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const item = {
+          type: "secret_request",
+          id: boxItem,
+          threadId: boxThread,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "cancelled",
+          title: "Secret request",
+          label: "Sign-in code",
+          reason: "Sign in",
+          delivery: "browser",
+          secretStatus: "cancelled",
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+        } satisfies OrchestrationV2TurnItem;
+        const b = yield* serveBox({ turnItems: [item] });
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b, "read-only");
+        const expected = { id: boxItem, delivery: "browser" };
+        const history = yield* a.relay.historyPage({
+          ...input,
+          cursor: encodeThreadHistoryCursor({
+            snapshotSequence: b.snapshotSequence,
+            sourceThreadId: boxThread,
+            sourceItemId: boxItem,
+            position: 0,
+            inclusive: true,
+          }),
+        });
+        expect(history).toMatchObject({ items: [{ item: expected }] });
+        const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const sub = yield* a.relay.subscribe({ ...input, ifSnapshotMatches: null }).pipe(
+          Stream.filter((entry) => entry.kind === "snapshot" || entry.kind === "event"),
+          Stream.runForEach((entry) => Queue.offer(received, entry)),
+          Effect.forkScoped,
+        );
+        const snapshot = yield* Queue.take(received);
+        expect(snapshot).toMatchObject({
+          kind: "snapshot",
+          projection: { visibleTurnItems: [{ item: expected }] },
+        });
+        if (snapshot.kind !== "snapshot" || !snapshot.snapshotHash) {
+          throw new Error("Missing linked snapshot hash");
+        }
+        expect(
+          yield* a.relay
+            .subscribe({ ...input, ifSnapshotMatches: snapshot.snapshotHash })
+            .pipe(Stream.take(1), Stream.runCollect),
+        ).toEqual([{ kind: "synchronized" }]);
+        const updatedAt = DateTime.makeUnsafe("2026-01-01T00:00:01.000Z");
+        yield* b.publish({
+          id: EventId.make("event:browser-secret"),
+          type: "turn-item.updated",
+          threadId: boxThread,
+          occurredAt: updatedAt,
+          payload: { ...item, updatedAt },
+        });
+        expect(yield* Queue.take(received)).toMatchObject({
+          kind: "event",
+          event: { type: "turn-item.updated", payload: expected },
+        });
+        yield* Fiber.interrupt(sub);
+        const detail = yield* a.relay.item({ ...input, itemId: boxItem });
+        expect(detail).toMatchObject({ item: { id: boxItem, delivery: "browser" } });
+        const wire = encodeClientDetail(detail);
+        expect(decodeMobileDetail(wire)).toMatchObject({
+          item: { id: boxItem, type: "secret_request" },
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

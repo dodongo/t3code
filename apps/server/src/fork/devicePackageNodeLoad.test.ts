@@ -10,12 +10,16 @@ for (const entry of Object.keys(manifest.exports))
   if (!entry.endsWith(".json")) await import("@dotfiles/device" + entry.slice(1));
 `;
 
-it("loads every device package entry in plain Node from under node_modules", () => {
-  const result = NodeChildProcess.spawnSync(
-    process.execPath,
-    ["--input-type=module", "--eval", script],
-    { cwd: `${import.meta.dirname}/../..`, encoding: "utf8" },
-  );
-  expect(result.stderr).toBe("");
-  expect(result.status).toBe(0);
-});
+it(
+  "loads every device package entry in plain Node from under node_modules",
+  { tags: ["real"] },
+  () => {
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      ["--input-type=module", "--eval", script],
+      { cwd: `${import.meta.dirname}/../..`, encoding: "utf8" },
+    );
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  },
+);

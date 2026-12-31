@@ -6,6 +6,8 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { realTest } from "../../testkit/realTest.ts";
+
 const PROBE_SCRIPT = `
 import * as NodeFs from "node:fs/promises";
 import * as NodeModule from "node:module";
@@ -89,31 +91,33 @@ try {
 process.stdout.write("\\nRESULT:" + JSON.stringify({ binCliLoaded, helpImports, deviceImports: deferredLoaded, deviceServer, deviceImportDied }) + "\\n");
 `;
 
-it.live("CLI deferred imports: loads heavyweight modules only for commands that need them", () =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const execPath = yield* HostProcess.ExecutablePath;
-    const serverDir = path.resolve(import.meta.dirname, "../..");
+realTest(it.live)(
+  "CLI deferred imports: loads heavyweight modules only for commands that need them",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const execPath = yield* HostProcess.ExecutablePath;
+      const serverDir = path.resolve(import.meta.dirname, "../..");
 
-    const stdout = yield* spawner.string(
-      ChildProcess.make(execPath, ["--input-type=module", "-e", PROBE_SCRIPT], {
-        cwd: serverDir,
-      }),
-    );
-    const resultLine = stdout.split(/\r?\n/).findLast((line) => line.startsWith("RESULT:"));
-    assert.isDefined(resultLine, `Expected probe result in stdout:\n${stdout}`);
-    const result = JSON.parse(resultLine.slice("RESULT:".length)) as {
-      readonly binCliLoaded: boolean;
-      readonly helpImports: ReadonlyArray<string>;
-      readonly deviceImports: ReadonlyArray<string>;
-      readonly deviceServer: string;
-      readonly deviceImportDied: boolean;
-    };
+      const stdout = yield* spawner.string(
+        ChildProcess.make(execPath, ["--input-type=module", "-e", PROBE_SCRIPT], {
+          cwd: serverDir,
+        }),
+      );
+      const resultLine = stdout.split(/\r?\n/).findLast((line) => line.startsWith("RESULT:"));
+      assert.isDefined(resultLine, `Expected probe result in stdout:\n${stdout}`);
+      const result = JSON.parse(resultLine.slice("RESULT:".length)) as {
+        readonly binCliLoaded: boolean;
+        readonly helpImports: ReadonlyArray<string>;
+        readonly deviceImports: ReadonlyArray<string>;
+        readonly deviceServer: string;
+        readonly deviceImportDied: boolean;
+      };
 
-    assert.isTrue(result.binCliLoaded);
-    assert.deepStrictEqual(result.helpImports, []);
-    assert.isTrue(result.deviceImportDied);
-    assert.deepStrictEqual(result.deviceImports, [result.deviceServer]);
-  }).pipe(Effect.provide(NodeServices.layer)),
+      assert.isTrue(result.binCliLoaded);
+      assert.deepStrictEqual(result.helpImports, []);
+      assert.isTrue(result.deviceImportDied);
+      assert.deepStrictEqual(result.deviceImports, [result.deviceServer]);
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

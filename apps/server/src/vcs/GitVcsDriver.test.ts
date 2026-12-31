@@ -23,6 +23,7 @@ import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
 import { GitCommandError } from "@t3tools/contracts/git";
 import { type VcsError, VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { realTest } from "../../testkit/realTest.ts";
 import * as ServerConfig from "../config.ts";
 import * as CheckpointDiffs from "../fork/vcs/checkpointDiffs.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
@@ -1138,19 +1139,21 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each([
-  { name: "2", line: "sparseCheckout = 2", sparse: true },
-  { name: "hexadecimal", line: "sparseCheckout = 0x2", sparse: true },
-  { name: "hexadecimal zero", line: "sparseCheckout = 0x0", sparse: false },
-  { name: "octal", line: "sparseCheckout = 010", sparse: true },
-  { name: "with a unit", line: "sparseCheckout = 1k", sparse: true },
-  { name: "zero with a unit", line: "sparseCheckout = 0g", sparse: false },
-  { name: "padded", line: 'sparseCheckout = " 1"', sparse: true },
-  { name: "off", line: "sparseCheckout = Off", sparse: false },
-  { name: "valueless", line: "sparseCheckout", sparse: true },
-  { name: "empty", line: "sparseCheckout =", sparse: false },
-  { name: "missing", line: "", sparse: false },
-])("checkpoint capture reads core.sparseCheckout as Git does: $name", ({ line, sparse }) =>
+realTest(
+  it.effect.each([
+    { name: "2", line: "sparseCheckout = 2", sparse: true },
+    { name: "hexadecimal", line: "sparseCheckout = 0x2", sparse: true },
+    { name: "hexadecimal zero", line: "sparseCheckout = 0x0", sparse: false },
+    { name: "octal", line: "sparseCheckout = 010", sparse: true },
+    { name: "with a unit", line: "sparseCheckout = 1k", sparse: true },
+    { name: "zero with a unit", line: "sparseCheckout = 0g", sparse: false },
+    { name: "padded", line: 'sparseCheckout = " 1"', sparse: true },
+    { name: "off", line: "sparseCheckout = Off", sparse: false },
+    { name: "valueless", line: "sparseCheckout", sparse: true },
+    { name: "empty", line: "sparseCheckout =", sparse: false },
+    { name: "missing", line: "", sparse: false },
+  ]),
+)("checkpoint capture reads core.sparseCheckout as Git does: $name", ({ line, sparse }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1181,7 +1184,7 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("a capture through a kept index skips the index rebuild and its scan", () =>
+realTest(it.effect)("a capture through a kept index skips the index rebuild and its scan", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1235,7 +1238,7 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
   }).pipe(Effect.scoped, Effect.provide(layerForkCheckpointContract)),
 );
 
-it.effect.each(["sha1", "sha256"] as const)(
+realTest(it.effect.each(["sha1", "sha256"] as const))(
   "checkpoint object isolation supports linked worktrees with $0 objects",
   (format) =>
     Effect.gen(function* () {
@@ -2092,7 +2095,7 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerForkCheckpointContract)),
 );
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+realTest(it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32"))(
   "checkpoint capture handles a repository path containing a newline",
   () =>
     Effect.gen(function* () {
@@ -2135,7 +2138,7 @@ for (const [kind, name] of [
   ["single-line", "repo "],
   ["multiline", "multi\nline "],
 ] as const) {
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  realTest(it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32"))(
     `checkpoint capture keeps whitespace at the end of ${kind} Git paths`,
     () =>
       Effect.gen(function* () {
@@ -3021,7 +3024,7 @@ it.effect("GitVcsDriver treats a missing git executable as outside any repositor
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+realTest(it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32"))(
   "GitVcsDriver detects a repository whose path contains a newline",
   () =>
     Effect.gen(function* () {
@@ -3039,7 +3042,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+realTest(it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32"))(
   "GitVcsDriver keeps whitespace at the end of repository paths",
   () =>
     Effect.gen(function* () {
@@ -3061,7 +3064,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+realTest(it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32"))(
   "GitVcsDriver still fails detection when git exists but cannot be spawned",
   () =>
     Effect.gen(function* () {

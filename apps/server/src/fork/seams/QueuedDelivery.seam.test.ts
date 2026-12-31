@@ -66,7 +66,7 @@ import { ThreadTitleRegenerationService } from "../../orchestration-v2/ThreadTit
 import { ForkHooks, ForkRefusal, SteerQueueFallback } from "../ForkHooks.ts";
 import { undeliveredSteerEvents } from "../undeliveredSteer.ts";
 import { layerServerConfig } from "./server-config.test-support.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test-model" };
 const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
@@ -85,7 +85,7 @@ const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
     TaskFolderStore.layer.pipe(Layer.provide(Layer.merge(FileSystem.layerNoop({}), Path.layer))),
     EventSink.layer.pipe(Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer))),
     ProjectionStore.layer,
-  ).pipe(Layer.provide(Digest.layerWebCrypto), Layer.provide(freshDatabase));
+  ).pipe(Layer.provide(Digest.layerWebCrypto), Layer.provide(Sqlite.layerMemory));
   const dependencies = Layer.mergeAll(
     stores,
     BackgroundCompactionService.layer,

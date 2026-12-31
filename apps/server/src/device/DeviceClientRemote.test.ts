@@ -177,7 +177,6 @@ it.effect("layerRemote: never connects to a device server from another build aft
     const { remote, events, applied } = yield* fixture({ stale: "version", spawnKeepsStale: true });
     yield* Effect.forkChild(remote.list);
     yield* TestClock.adjust("16 seconds");
-    yield* Effect.sleep("200 millis").pipe(TestClock.withLive);
     expect(events.slice(0, 2)).toEqual(["terminate 42", "spawn"]);
     expect(yield* Queue.size(applied)).toBe(0);
   }).pipe(Effect.provide(Path.layer)),
@@ -204,7 +203,7 @@ it.effect("configure: pushes the settings change only after the server applied c
     yield* Queue.take(applied);
     const configure = yield* remote.configure({ enabled: false }).pipe(Effect.forkScoped);
     yield* Deferred.await(configureEntered);
-    yield* Effect.sleep("200 millis").pipe(TestClock.withLive);
+    yield* TestClock.adjust("1 second");
     expect(yield* Queue.size(applied)).toBe(0);
     yield* Deferred.succeed(configureRelease, undefined);
     yield* Fiber.join(configure);

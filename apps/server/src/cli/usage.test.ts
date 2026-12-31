@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import { realTest } from "../../testkit/realTest.ts";
 import { runCliWith } from "../binCli.ts";
 import { redactServerSettingsForClient } from "../serverSettings.ts";
 
@@ -426,7 +427,7 @@ describe("t3 settings refresh-providers", () => {
   const refresh = (baseDir: string) =>
     runCli(["settings", "refresh-providers", "--base-dir", baseDir]);
 
-  it.effect("waits for a full refresh using only orchestration read access", () =>
+  realTest(it.effect)("waits for a full refresh using only orchestration read access", () =>
     Effect.gen(function* () {
       const { baseDir, requests, sessions, reply, advance } = yield* setupServer("delayed");
       const running = yield* refresh(baseDir).pipe(Effect.forkScoped);
@@ -443,14 +444,17 @@ describe("t3 settings refresh-providers", () => {
         requests.filter((r) => r._tag === "Request").map(({ tag, payload }) => ({ tag, payload })),
         [
           { tag: "server.refreshProviders", payload: {} },
-          { tag: "server.refreshProviders", payload: { refreshModels: true, omitProviders: true } },
+          {
+            tag: "server.refreshProviders",
+            payload: { refreshModels: true, omitProviders: true },
+          },
         ],
       );
       assert.include((yield* TestConsole.logLines).join("\n"), "Refreshed");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("times out a stalled refresh and revokes the CLI session", () =>
+  realTest(it.effect)("times out a stalled refresh and revokes the CLI session", () =>
     Effect.gen(function* () {
       const { baseDir, reply, sessions, advance } = yield* setupServer("delayed");
       const running = yield* refresh(baseDir).pipe(Effect.result, Effect.forkScoped);
@@ -468,7 +472,7 @@ describe("t3 settings refresh-providers", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("skips a stopped server without creating state", () =>
+  realTest(it.effect)("skips a stopped server without creating state", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -478,7 +482,7 @@ describe("t3 settings refresh-providers", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect.each(["stack", "stack-failure"] as const)(
+  realTest(it.effect.each(["stack", "stack-failure"] as const))(
     "reports safe stack status with refresh mode %s",
     (mode) =>
       Effect.gen(function* () {
@@ -514,7 +518,7 @@ describe("t3 settings refresh-providers", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("reports a rejected refresh", () =>
+  realTest(it.effect)("reports a rejected refresh", () =>
     Effect.gen(function* () {
       const { baseDir } = yield* setupServer("failure");
       const result = yield* Effect.result(refresh(baseDir));

@@ -1,3 +1,4 @@
+import { realTest } from "../../testkit/realTest.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import { agentWorkspace } from "../fork/agentWorktrees/policy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2014,11 +2015,13 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect.each([
-  { createdBy: "user", threadMode: "continue" },
-  { createdBy: "agent", threadMode: "continue" },
-  { createdBy: "user", threadMode: "new_thread" },
-] as const)(
+realTest(
+  it.effect.each([
+    { createdBy: "user", threadMode: "continue" },
+    { createdBy: "agent", threadMode: "continue" },
+    { createdBy: "user", threadMode: "new_thread" },
+  ] as const),
+)(
   "runs a stored worktree task created by $createdBy in $threadMode mode",
   ({ createdBy, threadMode }) =>
     Effect.gen(function* () {

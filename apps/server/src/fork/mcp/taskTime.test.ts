@@ -30,7 +30,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import * as ServerSettings from "../../serverSettings.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 import { handlers, toolkit } from "./taskTime.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 
 const parentId = ThreadId.make("parent");
 const childId = ThreadId.make("child");
@@ -270,7 +270,7 @@ it.effect("t3_task_time uses the latest human message on a main thread", () =>
     Effect.provide(
       Layer.merge(ProjectionStore.layer, ForkReadModel.layer).pipe(
         Layer.provide(NodeCrypto.layerDigest),
-        Layer.provideMerge(freshDatabase),
+        Layer.provideMerge(Sqlite.layerMemory),
       ),
     ),
   ),

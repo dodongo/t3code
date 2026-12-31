@@ -1,3 +1,4 @@
+import { realTest } from "../../../testkit/realTest.ts";
 import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
 import { makeAntigravityPromptSampler } from "../../fork/antigravity/promptSuggestion.ts";
@@ -554,7 +555,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     ],
     ["missing", undefined],
   ] as const) {
-    it.effect.skipIf(windowsHost)(
+    realTest(it.effect.skipIf(windowsHost))(
       `repairs a ${label} cached catalog only after the first session starts`,
       () =>
         Effect.gen(function* () {
@@ -603,17 +604,19 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     ["complete", true, completeStatus],
     ["disabled", false, savedStatus],
   ] as const) {
-    it.effect.skipIf(windowsHost)(`does not repair a ${label} instance when a session starts`, () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness({ enabled, statusCache });
-        yield* Effect.scoped(h.startThread("first"));
-        expect(h.acquisitions).toHaveLength(1);
-        yield* h.assertClosed;
-      }),
+    realTest(it.effect.skipIf(windowsHost))(
+      `does not repair a ${label} instance when a session starts`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness({ enabled, statusCache });
+          yield* Effect.scoped(h.startThread("first"));
+          expect(h.acquisitions).toHaveLength(1);
+          yield* h.assertClosed;
+        }),
     );
   }
 
-  it.effect.skipIf(windowsHost)("logs a catalog repair failure without retrying", () =>
+  realTest(it.effect.skipIf(windowsHost))("logs a catalog repair failure without retrying", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ statusCache: savedStatus });
       const warning = yield* Deferred.make<ReadonlyArray<unknown>>();
@@ -752,7 +755,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     };
   });
 
-  it.effect.skipIf(windowsHost)(
+  realTest(it.effect.skipIf(windowsHost))(
     "resumes one private Agy conversation per thread for low-effort predictions with the selected model",
     () =>
       Effect.gen(function* () {
@@ -805,7 +808,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)(
+  realTest(it.effect.skipIf(windowsHost))(
     "keeps private Agy predictions separate per thread and follows a model change",
     () =>
       Effect.gen(function* () {
@@ -835,29 +838,31 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)("offers no private Agy predictions without an acquired stack", () =>
-    Effect.gen(function* () {
-      const hooks = yield* predictionHooks;
-      for (const config of [{ binaryPath: "/bin/agy-agent-stack" }, undefined]) {
-        const { fs, instance } = yield* makeHarness(config && { config }).pipe(
-          Effect.provideService(ForkHooks, hooks),
-        );
-        const session = yield* instance.orchestrationAdapter.openSession({
-          threadId: ThreadId.make("prediction-test"),
-          providerSessionId: ProviderSessionId.make("provider-session-prediction"),
-          modelSelection: { instanceId: instance.instanceId, model: "gemini-test-low" },
-          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-            runtimeMode: "approval-required",
-            interactionMode: "default",
-            cwd: yield* fs.makeTempDirectoryScoped(),
-          }),
-        });
-        expect(session.samplePrompt).toBeUndefined();
-      }
-    }),
+  realTest(it.effect.skipIf(windowsHost))(
+    "offers no private Agy predictions without an acquired stack",
+    () =>
+      Effect.gen(function* () {
+        const hooks = yield* predictionHooks;
+        for (const config of [{ binaryPath: "/bin/agy-agent-stack" }, undefined]) {
+          const { fs, instance } = yield* makeHarness(config && { config }).pipe(
+            Effect.provideService(ForkHooks, hooks),
+          );
+          const session = yield* instance.orchestrationAdapter.openSession({
+            threadId: ThreadId.make("prediction-test"),
+            providerSessionId: ProviderSessionId.make("provider-session-prediction"),
+            modelSelection: { instanceId: instance.instanceId, model: "gemini-test-low" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: yield* fs.makeTempDirectoryScoped(),
+            }),
+          });
+          expect(session.samplePrompt).toBeUndefined();
+        }
+      }),
   );
 
-  it.effect.skipIf(windowsHost)(
+  realTest(it.effect.skipIf(windowsHost))(
     "uses the isolated stack profile for both native state and helper availability",
     () =>
       Effect.gen(function* () {
@@ -893,7 +898,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)("refreshes the selected executable", () =>
+  realTest(it.effect.skipIf(windowsHost))("refreshes the selected executable", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ statusCache: completeStatus });
       yield* h.refresh();
@@ -971,7 +976,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
-  it.effect.skipIf(windowsHost)("limits form capabilities to chat", () =>
+  realTest(it.effect.skipIf(windowsHost))("limits form capabilities to chat", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ statusCache: completeStatus });
       yield* h.refresh();
@@ -1108,7 +1113,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   for (const profiled of [false, true]) {
-    it.effect.skipIf(windowsHost)(
+    realTest(it.effect.skipIf(windowsHost))(
       `gives a thread its own MCP environment (profile policy: ${profiled})`,
       () =>
         Effect.gen(function* () {
@@ -1845,7 +1850,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     { profileThinking: "low", encoded: false },
     { profileThinking: "high", encoded: true },
   ] as const) {
-    it.effect.skipIf(windowsHost)(
+    realTest(it.effect.skipIf(windowsHost))(
       `shows and requests the listed family for the default alias with profile thinking ${profileThinking}${encoded ? " encoded in the model ID" : ""}`,
       () =>
         Effect.gen(function* () {
@@ -2173,7 +2178,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   }
 
   for (const binaryPath of ["/bin/agy-agent-stack", ""]) {
-    it.effect.skipIf(windowsHost)(
+    realTest(it.effect.skipIf(windowsHost))(
       `stops reading usage as soon as usage access is denied for ${binaryPath || "stock"}`,
       () =>
         Effect.gen(function* () {

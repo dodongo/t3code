@@ -48,7 +48,7 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -1077,7 +1077,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       { name: "mcp-cwd" },
       adapters,
       {
-        databaseLayer: freshDatabase,
+        databaseLayer: Sqlite.layerMemory,
         settings: initialSettings,
         runEffectWorker: false,
         workspace: parentCwd,
@@ -1141,13 +1141,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       },
     });
     const serviceLayer = OrchestratorMcpService.layer.pipe(
-      Layer.provide(freshDatabase),
+      Layer.provide(Sqlite.layerMemory),
       Layer.provide(layerServerConfig),
       Layer.provideMerge(gitLayer),
       Layer.provideMerge(
         ThreadManagementService.layer.pipe(
           Layer.provideMerge(orchestrationLayer),
-          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(freshDatabase))),
+          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(Sqlite.layerMemory))),
           Layer.provide(settings),
         ),
       ),

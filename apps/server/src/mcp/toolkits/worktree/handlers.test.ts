@@ -23,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import { realTest } from "../../../../testkit/realTest.ts";
 import { rootOnly } from "../../../fork/mcp/workspace.test-support.ts";
 import { ForkHooks } from "../../../fork/ForkHooks.ts";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
@@ -335,7 +336,7 @@ it.live.each(belowFullAccess)(
     ),
 );
 
-it.live("agent worktree policy refuses handoff before creating a checkout", () =>
+realTest(it.live)("agent worktree policy refuses handoff before creating a checkout", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, worktreeList, setupScriptRuns }) =>

@@ -1,3 +1,4 @@
+import { realTest } from "../../testkit/realTest.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -894,132 +895,140 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("describes only supported checkout choices to an agent with root-only hooks", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { tools } = yield* makeLaptop(rootOnly);
-      const upstream = yield* makeLaptop();
-      for (const name of ["delegate_task", "create_threads", "t3_thread_launch"]) {
-        const tool = tools.find((entry) => entry.tool.name === name)?.tool;
-        const unrestricted = upstream.tools.find((entry) => entry.tool.name === name)?.tool;
-        expect.soft(unrestricted).toBeDefined();
-        expect.soft(JSON.stringify(unrestricted)).toContain("worktree");
-        expect.soft(tool).toBeDefined();
-        expect.soft(JSON.stringify(tool)).not.toContain("worktree");
-      }
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+realTest(it.effect)(
+  "describes only supported checkout choices to an agent with root-only hooks",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { tools } = yield* makeLaptop(rootOnly);
+        const upstream = yield* makeLaptop();
+        for (const name of ["delegate_task", "create_threads", "t3_thread_launch"]) {
+          const tool = tools.find((entry) => entry.tool.name === name)?.tool;
+          const unrestricted = upstream.tools.find((entry) => entry.tool.name === name)?.tool;
+          expect.soft(unrestricted).toBeDefined();
+          expect.soft(JSON.stringify(unrestricted)).toContain("worktree");
+          expect.soft(tool).toBeDefined();
+          expect.soft(JSON.stringify(tool)).not.toContain("worktree");
+        }
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("pins forwarded launches to root before an older peer can choose a worktree", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const received = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const peerToolOptions = {
-        failure: OrchestratorMcpFailure,
-        failureMode: "return" as const,
-        dependencies: [McpInvocationContext.McpInvocationContext],
-      };
-      const olderPeer = Toolkit.make(
-        Tool.make("t3_thread_launch", {
-          ...peerToolOptions,
-          parameters: ProjectToolkit.tools.t3_thread_launch.parametersSchema,
-        }),
-        Tool.make("t3_thread_import", {
-          ...peerToolOptions,
-          parameters: ProjectToolkit.tools.t3_thread_import.parametersSchema,
-        }),
-      );
-      const record = McpToolAccess.reads((args: unknown) =>
-        Ref.update(received, (calls) => [...calls, args]).pipe(
-          Effect.andThen(
-            new OrchestratorMcpFailure({ code: "orchestration_error", message: "Recorded" }),
+realTest(it.effect)(
+  "pins forwarded launches to root before an older peer can choose a worktree",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const received = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const peerToolOptions = {
+          failure: OrchestratorMcpFailure,
+          failureMode: "return" as const,
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        };
+        const olderPeer = Toolkit.make(
+          Tool.make("t3_thread_launch", {
+            ...peerToolOptions,
+            parameters: ProjectToolkit.tools.t3_thread_launch.parametersSchema,
+          }),
+          Tool.make("t3_thread_import", {
+            ...peerToolOptions,
+            parameters: ProjectToolkit.tools.t3_thread_import.parametersSchema,
+          }),
+        );
+        const record = McpToolAccess.reads((args: unknown) =>
+          Ref.update(received, (calls) => [...calls, args]).pipe(
+            Effect.andThen(
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: "Recorded" }),
+            ),
           ),
-        ),
-      );
-      const handlers = McpToolAccess.toLayer(olderPeer, {
-        t3_thread_launch: record,
-        t3_thread_import: record,
-      });
-      const peer = yield* servePeer(box, McpHttpServer.toolkitRegistration(olderPeer, handlers));
-      const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
-      yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, "full-access");
-      const forwardingLayer = PeerForwarding.layer.pipe(
-        Layer.provide(
-          layerOrchestrationCore("peer-forwarding-root").pipe(
-            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const handlers = McpToolAccess.toLayer(olderPeer, {
+          t3_thread_launch: record,
+          t3_thread_import: record,
+        });
+        const peer = yield* servePeer(box, McpHttpServer.toolkitRegistration(olderPeer, handlers));
+        const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
+        yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, "full-access");
+        const forwardingLayer = PeerForwarding.layer.pipe(
+          Layer.provide(
+            layerOrchestrationCore("peer-forwarding-root").pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
           ),
-        ),
-        Layer.provide(Layer.succeedContext(linking)),
-      );
-      const forwarding = yield* PeerForwarding.PeerForwarding.pipe(Effect.provide(forwardingLayer));
-      const background = yield* PeerForwarding.PeerForwarding.pipe(
-        Effect.provide(forwardingLayer.pipe(Layer.provide(rootOnly), Layer.fresh)),
-      );
-      const launch = (
-        workspaceStrategy?: OrchestrationV2ThreadLaunchWorkspaceStrategy,
-        scratch = false,
-      ) =>
-        forwarding
-          .call(
-            clientScope("full-access"),
-            ProjectToolkit.tools.t3_thread_launch,
-            box.environmentId,
-            {
-              title: "Review",
-              ...(scratch ? { scratch } : { projectId: boxProject }),
-              ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-            },
-          )
-          .pipe(Effect.flip);
-      yield* launch();
-      yield* launch().pipe(Effect.provide(rootOnly));
-      yield* launch(undefined, true).pipe(Effect.provide(rootOnly));
-      expect.soft(yield* Ref.get(received)).toEqual([
-        { title: "Review", projectId: boxProject },
-        { title: "Review", projectId: boxProject, workspaceStrategy: { type: "root" } },
-        { title: "Review", scratch: true },
-      ]);
-      for (const strategy of [
-        { type: "worktree", baseRef: "main" },
-        { type: "existing_worktree", worktreePath: "/repo.worktrees/1" },
-      ] as const) {
-        const refused = yield* launch(strategy).pipe(Effect.provide(rootOnly));
-        expect.soft(refused.code).toBe("invalid_request");
-      }
-      const move = (workspace: Pick<OrchestratorMcpThreadImportInput, "worktreePath" | "bundle">) =>
-        background
-          .call(
-            clientScope("full-access"),
-            ProjectToolkit.tools.t3_thread_import,
-            box.environmentId,
-            {
-              source: {
-                environmentId: laptop.environmentId,
-                threadId: ThreadId.make("thread:laptop-full"),
-                handoffId: "handoff",
+          Layer.provide(Layer.succeedContext(linking)),
+        );
+        const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
+          Effect.provide(forwardingLayer),
+        );
+        const background = yield* PeerForwarding.PeerForwarding.pipe(
+          Effect.provide(forwardingLayer.pipe(Layer.provide(rootOnly), Layer.fresh)),
+        );
+        const launch = (
+          workspaceStrategy?: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+          scratch = false,
+        ) =>
+          forwarding
+            .call(
+              clientScope("full-access"),
+              ProjectToolkit.tools.t3_thread_launch,
+              box.environmentId,
+              {
+                title: "Review",
+                ...(scratch ? { scratch } : { projectId: boxProject }),
+                ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               },
-              projectId: boxProject,
-              title: "Moved",
-              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-              messages: [],
-              ...workspace,
-            },
-          )
-          .pipe(Effect.flip);
-      for (const workspace of [
-        { worktreePath: "/repo.worktrees/1" },
-        { bundle: { attachmentId: "upload", branch: null, tip: "tip", snapshot: "snapshot" } },
-      ]) {
-        expect.soft((yield* move(workspace)).code).toBe("invalid_request");
-      }
-      expect((yield* move({})).message).toBe("Recorded");
-      expect(yield* Ref.get(received)).toHaveLength(4);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+            )
+            .pipe(Effect.flip);
+        yield* launch();
+        yield* launch().pipe(Effect.provide(rootOnly));
+        yield* launch(undefined, true).pipe(Effect.provide(rootOnly));
+        expect.soft(yield* Ref.get(received)).toEqual([
+          { title: "Review", projectId: boxProject },
+          { title: "Review", projectId: boxProject, workspaceStrategy: { type: "root" } },
+          { title: "Review", scratch: true },
+        ]);
+        for (const strategy of [
+          { type: "worktree", baseRef: "main" },
+          { type: "existing_worktree", worktreePath: "/repo.worktrees/1" },
+        ] as const) {
+          const refused = yield* launch(strategy).pipe(Effect.provide(rootOnly));
+          expect.soft(refused.code).toBe("invalid_request");
+        }
+        const move = (
+          workspace: Pick<OrchestratorMcpThreadImportInput, "worktreePath" | "bundle">,
+        ) =>
+          background
+            .call(
+              clientScope("full-access"),
+              ProjectToolkit.tools.t3_thread_import,
+              box.environmentId,
+              {
+                source: {
+                  environmentId: laptop.environmentId,
+                  threadId: ThreadId.make("thread:laptop-full"),
+                  handoffId: "handoff",
+                },
+                projectId: boxProject,
+                title: "Moved",
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+                messages: [],
+                ...workspace,
+              },
+            )
+            .pipe(Effect.flip);
+        for (const workspace of [
+          { worktreePath: "/repo.worktrees/1" },
+          { bundle: { attachmentId: "upload", branch: null, tip: "tip", snapshot: "snapshot" } },
+        ]) {
+          expect.soft((yield* move(workspace)).code).toBe("invalid_request");
+        }
+        expect((yield* move({})).message).toBe("Recorded");
+        expect(yield* Ref.get(received)).toHaveLength(4);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect(
+realTest(it.effect)(
   "strips notifyOnCompletion before forwarding t3_thread_launch and t3_thread_send to a peer",
   () =>
     Effect.scoped(

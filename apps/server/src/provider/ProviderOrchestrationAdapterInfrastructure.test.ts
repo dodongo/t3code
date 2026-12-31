@@ -12,6 +12,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { realTest } from "../../testkit/realTest.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { layerIdAllocator } from "./ProviderOrchestrationAdapterInfrastructure.ts";
 
@@ -52,7 +53,7 @@ it.effect("subagent threads stored under a legacy id keep it when re-derived", (
   }),
 );
 
-it.live("spawns the Cursor SDK test worker and shuts down cleanly on close", () =>
+realTest(it.live)("spawns the Cursor SDK test worker and shuts down cleanly on close", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

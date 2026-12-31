@@ -24,6 +24,8 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import { realTest } from "../../../testkit/realTest.ts";
+
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockAgentPath = NodePath.join(__dirname, "../../../scripts/acp-mock-agent.ts");
 const mockAgentCommand = process.execPath;
@@ -264,7 +266,7 @@ describe("AcpSessionRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("cancels the turn of a closing runtime before its agent stops", () =>
+  realTest(it.effect)("cancels the turn of a closing runtime before its agent stops", () =>
     Effect.gen(function* () {
       const dispatched = yield* Deferred.make<void>();
       const cancelReceived = yield* Deferred.make<void>();
@@ -312,43 +314,45 @@ describe("AcpSessionRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("stops the agent of a closing runtime once its turn outlasts the cancel limit", () =>
-    Effect.gen(function* () {
-      const dispatched = yield* Deferred.make<void>();
-      const cancelReceived = yield* Deferred.make<void>();
-      const scope = yield* Scope.make();
-      const runtime = yield* AcpSessionRuntime.make({
-        ...mockRuntimeOptions,
-        spawn: {
-          ...mockRuntimeOptions.spawn,
-          env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
-        },
-        cancelBehavior: "wait-for-prompt",
-      }).pipe(Scope.provide(scope));
-      yield* runtime.getEvents().pipe(
-        Stream.runForEach((event) =>
-          event._tag === "ThoughtDelta" && event.text === "native-cancel-received"
-            ? Deferred.succeed(cancelReceived, undefined)
-            : event._tag === "EventStreamBarrier"
-              ? Deferred.succeed(event.acknowledge, undefined)
-              : Effect.void,
-        ),
-        Effect.forkChild,
-      );
-      yield* runtime.start();
-      const prompt = yield* runtime
-        .prompt({ prompt: [{ type: "text", text: "first" }] }, { dispatched })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(dispatched);
-      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
-      yield* Deferred.await(cancelReceived);
-      yield* TestClock.adjust("3 seconds");
-      yield* Fiber.join(closing);
-      expect(Exit.isFailure(yield* Fiber.await(prompt))).toBe(true);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  realTest(it.effect)(
+    "stops the agent of a closing runtime once its turn outlasts the cancel limit",
+    () =>
+      Effect.gen(function* () {
+        const dispatched = yield* Deferred.make<void>();
+        const cancelReceived = yield* Deferred.make<void>();
+        const scope = yield* Scope.make();
+        const runtime = yield* AcpSessionRuntime.make({
+          ...mockRuntimeOptions,
+          spawn: {
+            ...mockRuntimeOptions.spawn,
+            env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+          },
+          cancelBehavior: "wait-for-prompt",
+        }).pipe(Scope.provide(scope));
+        yield* runtime.getEvents().pipe(
+          Stream.runForEach((event) =>
+            event._tag === "ThoughtDelta" && event.text === "native-cancel-received"
+              ? Deferred.succeed(cancelReceived, undefined)
+              : event._tag === "EventStreamBarrier"
+                ? Deferred.succeed(event.acknowledge, undefined)
+                : Effect.void,
+          ),
+          Effect.forkChild,
+        );
+        yield* runtime.start();
+        const prompt = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "first" }] }, { dispatched })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(dispatched);
+        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+        yield* Deferred.await(cancelReceived);
+        yield* TestClock.adjust("3 seconds");
+        yield* Fiber.join(closing);
+        expect(Exit.isFailure(yield* Fiber.await(prompt))).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect(
+  realTest(it.effect)(
     "cancels the turn, then retires a native runtime, when its prompt caller is interrupted",
     () =>
       Effect.gen(function* () {
@@ -770,64 +774,66 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
-  it.effect("starts a session, prompts, and emits normalized events against the mock agent", () =>
-    Effect.gen(function* () {
-      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
-      const started = yield* runtime.start();
+  realTest(it.effect)(
+    "starts a session, prompts, and emits normalized events against the mock agent",
+    () =>
+      Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+        const started = yield* runtime.start();
 
-      expect(started.initializeResult).toMatchObject({ protocolVersion: 2 });
-      expect(started.sessionId).toBe("mock-session-1");
+        expect(started.initializeResult).toMatchObject({ protocolVersion: 2 });
+        expect(started.sessionId).toBe("mock-session-1");
 
-      const promptResult = yield* runtime.prompt({
-        prompt: [{ type: "text", text: "hi" }],
-      });
-      expect(promptResult).toMatchObject({ stopReason: "end_turn" });
-
-      const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
-      expect(notes).toHaveLength(4);
-      expect(notes.map((note) => note._tag)).toEqual([
-        "PlanUpdated",
-        "AssistantItemStarted",
-        "ContentDelta",
-        "AssistantItemCompleted",
-      ]);
-      const planUpdate = notes.find((note) => note._tag === "PlanUpdated");
-      expect(planUpdate?._tag).toBe("PlanUpdated");
-      if (planUpdate?._tag === "PlanUpdated") {
-        expect(planUpdate.payload).toMatchObject({
-          nativePlanId: "mock-plan",
-          kind: "items",
+        const promptResult = yield* runtime.prompt({
+          prompt: [{ type: "text", text: "hi" }],
         });
-        if (planUpdate.payload.kind === "items") {
-          expect(planUpdate.payload.plan).toHaveLength(2);
+        expect(promptResult).toMatchObject({ stopReason: "end_turn" });
+
+        const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
+        expect(notes).toHaveLength(4);
+        expect(notes.map((note) => note._tag)).toEqual([
+          "PlanUpdated",
+          "AssistantItemStarted",
+          "ContentDelta",
+          "AssistantItemCompleted",
+        ]);
+        const planUpdate = notes.find((note) => note._tag === "PlanUpdated");
+        expect(planUpdate?._tag).toBe("PlanUpdated");
+        if (planUpdate?._tag === "PlanUpdated") {
+          expect(planUpdate.payload).toMatchObject({
+            nativePlanId: "mock-plan",
+            kind: "items",
+          });
+          if (planUpdate.payload.kind === "items") {
+            expect(planUpdate.payload.plan).toHaveLength(2);
+          }
         }
-      }
-      const assistantStart = notes[1];
-      const assistantDelta = notes[2];
-      if (
-        assistantStart?._tag === "AssistantItemStarted" &&
-        assistantDelta?._tag === "ContentDelta"
-      ) {
-        expect(assistantDelta.itemId).toBe(assistantStart.itemId);
-      }
-    }).pipe(
-      Effect.provide(
-        AcpSessionRuntime.layer({
-          spawn: {
-            command: mockAgentCommand,
-            args: mockAgentArgs,
-          },
-          cwd: process.cwd(),
-          clientInfo: { name: "t3-test", version: "0.0.0" },
-          authMethodId: "test",
-        }),
+        const assistantStart = notes[1];
+        const assistantDelta = notes[2];
+        if (
+          assistantStart?._tag === "AssistantItemStarted" &&
+          assistantDelta?._tag === "ContentDelta"
+        ) {
+          expect(assistantDelta.itemId).toBe(assistantStart.itemId);
+        }
+      }).pipe(
+        Effect.provide(
+          AcpSessionRuntime.layer({
+            spawn: {
+              command: mockAgentCommand,
+              args: mockAgentArgs,
+            },
+            cwd: process.cwd(),
+            clientInfo: { name: "t3-test", version: "0.0.0" },
+            authMethodId: "test",
+          }),
+        ),
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
   );
 
-  it.effect("keeps assistant item IDs unique when a provider session restarts", () => {
+  realTest(it.effect)("keeps assistant item IDs unique when a provider session restarts", () => {
     const collectFirstAssistantItemId = Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       const started = yield* runtime.start();
@@ -908,7 +914,7 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  it.effect("segments assistant text around ACP tool calls", () =>
+  realTest(it.effect)("segments assistant text around ACP tool calls", () =>
     Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
@@ -969,7 +975,7 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  it.effect("emits status-only tool updates through completion", () =>
+  realTest(it.effect)("emits status-only tool updates through completion", () =>
     Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
@@ -1124,7 +1130,7 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  it.effect("ignores session/update replay notifications during session/load", () =>
+  realTest(it.effect)("ignores session/update replay notifications during session/load", () =>
     Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
@@ -1195,11 +1201,13 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  it.effect.each([
-    { name: "keeps waiting for session/load while replay updates arrive", replay: true },
-    { name: "fails session/load once replay goes quiet", replay: false },
-    { name: "bounds metadata-only session/load and releases the next load", replay: "metadata" },
-  ])("$name", ({ replay }) =>
+  realTest(
+    it.effect.each([
+      { name: "keeps waiting for session/load while replay updates arrive", replay: true },
+      { name: "fails session/load once replay goes quiet", replay: false },
+      { name: "bounds metadata-only session/load and releases the next load", replay: "metadata" },
+    ]),
+  )("$name", ({ replay }) =>
     Effect.gen(function* () {
       const loadSent = yield* Deferred.make<void>();
       const replayed = yield* Queue.unbounded<void>();

@@ -34,6 +34,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { realTest } from "../../testkit/realTest.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -441,6 +442,7 @@ const makeLayer = (options: {
         },
       },
     },
+    workspace: process.cwd(),
     vcsProcessLayer: layerNoRepositoryGit,
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(options.adapters),
   }).pipe(Layer.provide(timingLayer));
@@ -742,7 +744,7 @@ it.layer(sharedLayer)("cross-harness completion watches", (it) => {
   );
 });
 
-it.effect(
+realTest(it.effect)(
   "delivers a t3_thread_send completion notice after a server restart on the same SQLite database",
   () =>
     Effect.gen(function* () {

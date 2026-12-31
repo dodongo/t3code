@@ -54,6 +54,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { expect } from "vite-plus/test";
 
 import * as DateTime from "effect/DateTime";
+import { realTest } from "../../testkit/realTest.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   fromRunner,
@@ -5467,7 +5468,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("refuses a new PR worktree before fetching while T3 worktrees are off", () =>
+  realTest(it.effect)("refuses a new PR worktree before fetching while T3 worktrees are off", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);

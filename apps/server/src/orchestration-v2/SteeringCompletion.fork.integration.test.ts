@@ -32,7 +32,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
@@ -224,7 +224,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     { name },
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
     {
-      databaseLayer: freshDatabase,
+      databaseLayer: Sqlite.layerMemory,
       runEffectWorker: false,
       workspace: cwd,
       vcsProcessLayer: layerNoRepositoryGit,
@@ -777,7 +777,7 @@ it.effect.each(
           { name: `steering-completion-${timing}` },
           ProviderAdapterRegistry.layerSingle(adapter),
           {
-            databaseLayer: freshDatabase,
+            databaseLayer: Sqlite.layerMemory,
             runEffectWorker: false,
             workspace: cwd,
             vcsProcessLayer: layerNoRepositoryGit,

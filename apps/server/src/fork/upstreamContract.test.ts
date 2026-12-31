@@ -687,19 +687,23 @@ const compareContracts = (upstream: Contract, fork: Contract, overrides: Overrid
   return mismatches;
 };
 
-it("matches T3 Code's device tool contract at the reviewed upstream commit", () => {
-  const watch = JSON.parse(
-    NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
-  ) as Record<string, { readonly reviewed: string }>;
-  const reviewed = watch.device?.reviewed;
-  if (reviewed === undefined) throw new Error("scripts/upstream-watch.json has no device area");
-  expect(
-    installedPinError(pinnedDevicePackage, NodeFS.realpathSync(devicePackageRoot)),
-  ).toBeUndefined();
-  const upstream = readContract(upstreamSources(reviewed), upstreamToolsPath);
-  const fork = readContract(forkSources, forkToolsPath);
-  expect(compareContracts(upstream, fork, forkOverrides)).toEqual([]);
-});
+it(
+  "matches T3 Code's device tool contract at the reviewed upstream commit",
+  { tags: ["real"] },
+  () => {
+    const watch = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
+    ) as Record<string, { readonly reviewed: string }>;
+    const reviewed = watch.device?.reviewed;
+    if (reviewed === undefined) throw new Error("scripts/upstream-watch.json has no device area");
+    expect(
+      installedPinError(pinnedDevicePackage, NodeFS.realpathSync(devicePackageRoot)),
+    ).toBeUndefined();
+    const upstream = readContract(upstreamSources(reviewed), upstreamToolsPath);
+    const fork = readContract(forkSources, forkToolsPath);
+    expect(compareContracts(upstream, fork, forkOverrides)).toEqual([]);
+  },
+);
 
 /** A top-level binding's source: a variable's initializer, or a whole function or class. */
 const declarationText = (source: string, name: string) => {
@@ -780,19 +784,23 @@ it("reads the device package's tools from the source its runtime is built from",
   }
 });
 
-it("records every upstream prompt the fork replaces, with the text it replaces", () => {
-  const watch = JSON.parse(
-    NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
-  ) as Record<string, { readonly reviewed: string }>;
-  expect(
-    comparePromptDeviations(
-      upstreamSources(watch.prompts!.reviewed),
-      forkSources,
-      forkPromptDeviations,
-      (file) => NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8"),
-    ),
-  ).toEqual([]);
-});
+it(
+  "records every upstream prompt the fork replaces, with the text it replaces",
+  { tags: ["real"] },
+  () => {
+    const watch = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
+    ) as Record<string, { readonly reviewed: string }>;
+    expect(
+      comparePromptDeviations(
+        upstreamSources(watch.prompts!.reviewed),
+        forkSources,
+        forkPromptDeviations,
+        (file) => NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8"),
+      ),
+    ).toEqual([]);
+  },
+);
 
 const memorySources = (files: Readonly<Record<string, string>>): Sources => ({
   exists: (path) => path in files,

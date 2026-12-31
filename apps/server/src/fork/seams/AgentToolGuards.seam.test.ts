@@ -40,7 +40,7 @@ import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
-import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 
 import {
   client,
@@ -336,7 +336,7 @@ it.effect.each(["race", "ui", "system", "agent"] as const)(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          freshDatabase,
+          Sqlite.layerMemory,
           ServerSettings.layerTest({
             delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
           }),

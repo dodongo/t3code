@@ -98,34 +98,37 @@ describe("mergeProviderInstanceEnvironment", () => {
     }),
   );
 
-  it.live("blocks late Claude SDK writes in extended spawns but honors instance overrides", () =>
-    Effect.gen(function* () {
-      const name = "CLAUDE_AGENT_SDK_VERSION";
-      const clean = yield* mergeProviderInstanceEnvironment(undefined, {});
-      yield* Effect.acquireRelease(
-        Effect.sync(() => replaceServerEnv({ [name]: "ambient" })),
-        (previous) => Effect.sync(() => replaceServerEnv(previous)),
-      );
-      const inherited = yield* mergeProviderInstanceEnvironment(undefined);
-      const configured = yield* mergeProviderInstanceEnvironment([
-        { name, value: "explicit", sensitive: false },
-      ]);
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const readVersion = (env: NodeJS.ProcessEnv) =>
-        spawner.string(
-          ChildProcess.make(
-            process.execPath,
-            ["-e", `process.stdout.write(process.env.${name} ?? 'absent')`],
-            {
-              env,
-              extendEnv: true,
-            },
-          ),
+  it.live(
+    "blocks late Claude SDK writes in extended spawns but honors instance overrides",
+    () =>
+      Effect.gen(function* () {
+        const name = "CLAUDE_AGENT_SDK_VERSION";
+        const clean = yield* mergeProviderInstanceEnvironment(undefined, {});
+        yield* Effect.acquireRelease(
+          Effect.sync(() => replaceServerEnv({ [name]: "ambient" })),
+          (previous) => Effect.sync(() => replaceServerEnv(previous)),
         );
-      expect(yield* readVersion(clean)).toBe("absent");
-      expect(yield* readVersion(inherited)).toBe("absent");
-      expect(yield* readVersion(configured)).toBe("explicit");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        const inherited = yield* mergeProviderInstanceEnvironment(undefined);
+        const configured = yield* mergeProviderInstanceEnvironment([
+          { name, value: "explicit", sensitive: false },
+        ]);
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const readVersion = (env: NodeJS.ProcessEnv) =>
+          spawner.string(
+            ChildProcess.make(
+              process.execPath,
+              ["-e", `process.stdout.write(process.env.${name} ?? 'absent')`],
+              {
+                env,
+                extendEnv: true,
+              },
+            ),
+          );
+        expect(yield* readVersion(clean)).toBe("absent");
+        expect(yield* readVersion(inherited)).toBe("absent");
+        expect(yield* readVersion(configured)).toBe("explicit");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    { tags: ["real"] },
   );
 
   it.live(
@@ -157,6 +160,7 @@ describe("mergeProviderInstanceEnvironment", () => {
         );
         expect(JSON.parse(seen)).toEqual(["/refreshed/bin:/initial/bin", "absent"]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    { tags: ["real"] },
   );
 
   const appDir = "/tmp/.mount_T3-CodXXXX";

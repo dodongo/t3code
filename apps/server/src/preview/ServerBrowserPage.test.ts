@@ -149,7 +149,7 @@ it("registers before a click can synchronously open a dialog and removes the lis
   expect(dialog).toBeUndefined();
 });
 
-describe("server browser element refs", () => {
+describe("server browser element refs", { tags: ["real"] }, () => {
   let browser: Browser;
   let context: BrowserContext;
   let page: Page;
