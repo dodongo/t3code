@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- The CLI runs test processes under Node and measures their runtime.
-// Runs the fork's own tests: test files added or renamed since the upstream release tag, within
-// the pre-push budget. After a sync, --sync also runs upstream's tests for the files the fork
+// Runs the fork's own tests: test files added or renamed since the last merged upstream commit,
+// within the pre-push budget. After a sync, --sync also runs upstream's tests for the files the fork
 // changes, minus the ones in fork-sync-skips.json, within the same budget. From the files in
 // fork-slow-tests.json it runs only the listed tests. It refuses a Node major other than
 // package.json's engines and stops a run that goes idle.
@@ -31,7 +31,7 @@ export interface SyncSkip {
 }
 
 /**
- * The fork's own tests: test files added or renamed since the upstream release tag, except
+ * The fork's own tests: test files added or renamed since the last merged upstream commit, except
  * contract tests, which check a real external tool such as an installed CLI.
  */
 export function forkTestFiles(nameStatus: string): ReadonlyArray<string> {
@@ -348,7 +348,7 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   if (argv.length > 0 && !sync) throw new Error("Usage: node scripts/fork-tests.ts [--sync]");
   requireEnginesNode();
   const started = performance.now();
-  const base = gitOutput(["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]).trim();
+  const base = gitOutput(["merge-base", "HEAD", "upstream/main"]).trim();
   const files = forkTestFiles(
     gitOutput(["diff", "--name-status", "-z", "--find-renames", "--diff-filter=AR", base, "HEAD"]),
   );

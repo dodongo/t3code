@@ -12,6 +12,8 @@ import {
   OrchestrationV2OlderSettledThreadsPage,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2Command,
+  OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson,
 } from "../../orchestrationV2.ts";
 
 import { ServerConfigStreamEvent, ServerConfig } from "../../server.ts";
@@ -35,6 +37,8 @@ const decodePinnedKeybindings = Schema.decodeUnknownSync(
 const encodePinnedAnswer = Schema.encodeSync(pinnedSecrets.SecretRequestAnswerInput);
 const decodeAnswer = Schema.decodeSync(SecretRequestAnswerInput);
 const encodeSecretError = Schema.encodeSync(SecretRequestError);
+const decodeStoredTurnItem = Schema.decodeSync(OrchestrationV2TurnItemJson);
+const encodeTurnItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
 const decodePinnedSecretError = Schema.decodeUnknownSync(pinnedSecrets.SecretRequestError);
 
 it("keeps the release fixture's runtime exports intact", () => {
@@ -92,6 +96,8 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
     "orchestrationV2.OrchestrationV2Command[22].continuation",
     "orchestration.dispatchCommand request[22].continuation",
   ]);
+  const defaultedToolInputPath =
+    /(?:[iI]tem(?:Json)?|\.payload|urnItems\[[01]\]\[0\])\[26\]\.input$/;
   const differences = new Set<string>();
   const activePairs = new Set<string>();
   const nodeAt = (nodes: readonly WireNode[], id: number): WireNode => {
@@ -108,6 +114,13 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
       const newNodes = jsonCodec ? compactCurrent.nodes : current.nodes;
       const before = nodeAt(oldNodes, oldId);
       const after = nodeAt(newNodes, newId);
+      if (
+        before.kind === "Unknown" &&
+        after.kind === "Union" &&
+        defaultedToolInputPath.test(path) &&
+        after.children?.map((id) => nodeAt(newNodes, id).kind).join() === "Unknown,Undefined"
+      )
+        return;
       if (before.kind !== after.kind || before.value !== after.value) {
         differences.add(`${path}: ${before.value ?? before.kind} → ${after.value ?? after.kind}`);
         return;
@@ -187,6 +200,34 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
     else compare(root, next, name, true);
   }
   expect([...differences]).toEqual([]);
+});
+
+it.each([
+  { stored: {}, sent: {} },
+  { stored: { input: { path: "a.ts" } }, sent: { path: "a.ts" } },
+  { stored: { input: null }, sent: null },
+])("always sends stable mobile a tool input: $stored", ({ stored, sent }) => {
+  const at = "2026-12-31T00:00:00.000Z";
+  const item = decodeStoredTurnItem({
+    id: "tool:1",
+    type: "dynamic_tool",
+    threadId: "thread:1",
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "running",
+    title: "Read",
+    toolName: "Read",
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    ...stored,
+  });
+  expect(encodeTurnItem(item)).toHaveProperty("input", sent);
 });
 
 const shellSnapshot = { schemaVersion: 1, snapshotSequence: 2, projects: [], threads: [] };
