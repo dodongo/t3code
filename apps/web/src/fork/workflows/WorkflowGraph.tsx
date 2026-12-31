@@ -9,6 +9,7 @@ import {
   CheckIcon,
   ClockIcon,
   CornerDownRightIcon,
+  Maximize2Icon,
   RefreshCcwIcon,
   XIcon,
 } from "lucide-react";
@@ -100,16 +101,23 @@ export function WorkflowGraph({
       aria-label={gt`Workflow graph`}
       className="@container/graph flex min-w-0 flex-col gap-3 text-xs"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <strong className="min-w-0 break-all text-sm">{workflow}</strong>
-        {run && <span className="rounded-md bg-muted px-2 py-1">{run.status}</span>}
-        <span className="text-muted-foreground">
-          {graph ? gt`Definition` : gt`Recorded steps only`}
-        </span>
+      <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <strong className="min-w-0 break-all text-sm">{workflow}</strong>
+          {run && <span className="rounded-md bg-muted px-2 py-1">{run.status}</span>}
+          <span className="text-muted-foreground">
+            {graph ? gt`Definition` : gt`Recorded steps only`}
+          </span>
+        </div>
         {onExpand && (
-          <Button size="sm" variant="outline" className="ms-auto min-h-10" onClick={onExpand}>
-            {gt`Expand diagram`}
-          </Button>
+          <button
+            type="button"
+            aria-label={gt`Expand diagram`}
+            className="-my-1.5 -me-1.5 ms-auto grid size-11 shrink-0 place-items-center self-start rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-info"
+            onClick={onExpand}
+          >
+            <Maximize2Icon className="size-8 rounded-lg bg-muted p-2" />
+          </button>
         )}
         {inline && run && openRun && (
           <Button size="sm" variant="outline" className="ms-auto" onClick={() => openRun()}>

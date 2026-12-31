@@ -203,8 +203,17 @@ it("reveals newly selected details and jumps back to the current node on phones"
 it("offers expansion only when the host supports it", async () => {
   const onExpand = vi.fn();
   const props = { snapshot, workflow: "monitor", detail };
-  await using screen = await render(<WorkflowGraph {...props} onExpand={onExpand} />);
+  await using screen = await render(
+    <div style={{ width: 280 }}>
+      <WorkflowGraph {...props} onExpand={onExpand} />
+    </div>,
+  );
   const expand = screen.getByRole("button", { name: "Expand diagram" });
+  const target = expand.element().getBoundingClientRect();
+  const title = screen.getByText("monitor", { exact: true }).element().getBoundingClientRect();
+  expect(target.top).toBeLessThan(title.bottom);
+  expect(target.left).toBeGreaterThan(title.right);
+  expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(44);
   await expand.click();
   expect(onExpand).toHaveBeenCalledOnce();
   await screen.rerender(<WorkflowGraph {...props} />);
