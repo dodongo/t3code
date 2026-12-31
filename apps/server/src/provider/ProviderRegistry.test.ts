@@ -1,3 +1,5 @@
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { antigravityUsageLimits } from "../fork/antigravity/usageLimits.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -529,15 +531,17 @@ const makeUpdateState = (status: "unchanged" | "running") =>
     output: null,
   }) satisfies ServerProviderUpdateState;
 
-// One Codex instance whose probe returns whatever `snapshot` currently holds.
 const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(function* (
   snapshot: Ref.Ref<ServerProvider>,
 ) {
-  const driver = ProviderDriverKind.make("codex");
+  const { driver, instanceId } = yield* Ref.get(snapshot);
   const instance = {
-    instanceId: ProviderInstanceId.make("codex"),
+    instanceId,
     driverKind: driver,
-    continuationIdentity: { driverKind: driver, continuationKey: "codex:instance:codex" },
+    continuationIdentity: {
+      driverKind: driver,
+      continuationKey: `${driver}:instance:${instanceId}`,
+    },
     displayName: undefined,
     enabled: true,
     snapshot: {
@@ -3384,6 +3388,66 @@ it.layer(
             withBundledCompatibility(cachedProvider),
           ]);
         }).pipe(Effect.provide(runtimeServices));
+      }),
+    );
+
+    it.effect("labels third-party usage as Claude until Antigravity offers GPT", () =>
+      Effect.gen(function* () {
+        const usageLimits = {
+          checkedAt: "2026-12-02T15:37:12Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 1 },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "Claude and GPT session",
+              usedPercent: 12,
+              resetsAt: "2026-12-02T20:37:12Z",
+            },
+            { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 5 },
+          ],
+        } as const;
+        const driver = ProviderDriverKind.make("antigravity");
+        const snapshot = yield* Ref.make<ServerProvider>({
+          instanceId: ProviderInstanceId.make("antigravity"),
+          driver,
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: usageLimits.checkedAt,
+          version: "1.5.22",
+          models: [
+            { slug: "claude-opus-5-5", name: "Claude", isCustom: false, capabilities: null },
+          ],
+          slashCommands: [],
+          skills: [],
+          usageLimits,
+        });
+        const hooks = yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop));
+        const runtime = yield* buildRegistryOverSnapshot(snapshot).pipe(
+          Effect.provideService(ForkHooks, { ...hooks, antigravityUsageLimits }),
+        );
+        const registry = yield* ProviderRegistry.ProviderRegistry.pipe(Effect.provide(runtime));
+        const refresh = registry
+          .refresh(driver)
+          .pipe(Effect.map(([provider]) => provider?.usageLimits));
+        expect(yield* refresh).toEqual({
+          ...usageLimits,
+          windows: [
+            usageLimits.windows[0],
+            { ...usageLimits.windows[1], label: "Claude session" },
+            { ...usageLimits.windows[2], label: "Claude weekly" },
+          ],
+        });
+        yield* Ref.update(snapshot, (provider) => ({
+          ...provider,
+          models: [
+            ...provider.models,
+            { slug: "gpt-oss-120b", name: "GPT", isCustom: false, capabilities: null },
+          ],
+        }));
+        expect(yield* refresh).toEqual(usageLimits);
       }),
     );
 

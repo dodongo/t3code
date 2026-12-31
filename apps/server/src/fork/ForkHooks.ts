@@ -77,6 +77,7 @@ interface ForkHooksShape {
   readonly compactCommandError?: typeof compactCommandError;
   readonly normalizeSystemNotice?: typeof normalizeSystemNotice;
   readonly codexHistoryRejection?: typeof codexHistoryRejection;
+  readonly antigravityUsageLimits?: typeof import("./antigravity/usageLimits.ts").antigravityUsageLimits;
   readonly makeAntigravityPromptSampler?: typeof makeAntigravityPromptSampler;
   readonly sampleClaudePrompt?: typeof sampleClaudePrompt;
   readonly codexStack?: Effect.Success<typeof makeCodexStack>;
