@@ -4,7 +4,7 @@ import type { WorkflowThreadTarget } from "~/components/workflows/WorkflowRunFee
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { T } from "gt-react";
-import type { GraphTarget } from "./graph";
+import type { GraphTarget } from "@t3tools/shared/workflowRunLinks";
 import { WorkflowGraph } from "./WorkflowGraph";
 
 export function LiveWorkflowGraph({

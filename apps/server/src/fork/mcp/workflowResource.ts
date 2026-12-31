@@ -1,3 +1,4 @@
+import { parseWorkflowGraphUri, type GraphTarget } from "@t3tools/shared/workflowRunLinks";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { WorkflowRunDetail, WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
@@ -21,25 +22,18 @@ export function workflowResourceTarget(item: OrchestrationV2TurnItem, app: McpAp
     !app.attachmentId.endsWith("-html")
   )
     return undefined;
-  const match = /^ui:\/\/t3-workflow\/(run|definition)\/([^/]+)$/u.exec(app.resourceUri);
-  if (!match?.[2]) return undefined;
-  try {
-    const target = decodeURIComponent(match[2]);
-    if (encodeURIComponent(target) !== match[2]) return undefined;
-    return { run: match[1] === "run", target };
-  } catch {
-    return undefined;
-  }
+  return parseWorkflowGraphUri(app.resourceUri) ?? undefined;
 }
 
 export const readWorkflowResource = Effect.fn("readWorkflowResource")(function* (
   workflows: Pick<Workflows["Service"], "watch" | "get">,
-  selection: NonNullable<ReturnType<typeof workflowResourceTarget>>,
+  selection: GraphTarget,
 ) {
   const initial = Option.getOrUndefined(yield* Stream.runHead(workflows.watch));
   if (initial === undefined || !("workflows" in initial)) return null;
-  const selected = selection.run ? yield* workflows.get(selection.target) : null;
-  const workflow = selected?.run.workflow ?? selection.target;
+  const source = "runId" in selection ? yield* workflows.get(selection.runId) : selection;
+  const selected = "run" in source ? source : null;
+  const workflow = "run" in source ? source.run.workflow : source.workflow;
   const definition = initial.workflows.find(
     (item) =>
       item.name === workflow && (selected === null || item.version === selected.run.version),

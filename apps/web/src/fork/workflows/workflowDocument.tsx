@@ -12,7 +12,12 @@ async function start(container: HTMLElement, uri: string) {
   await initializeGT({ defaultLocale: "en", locales: ["en"], loadTranslations: async () => ({}) });
   const root = createRoot(container);
   const post = (message: object) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
-  const render = (stale: boolean) =>
+  const expand = () =>
+    post({ id: "expand", method: "ui/request-display-mode", params: { mode: "fullscreen" } });
+  let canExpand = false;
+  let stale = false;
+  const render = (failed: boolean) => {
+    stale = failed;
     root.render(
       <GTProvider>
         {stale && (
@@ -20,9 +25,16 @@ async function start(container: HTMLElement, uri: string) {
             <T>Cannot refresh workflow. Retrying…</T>
           </p>
         )}
-        {graph && <WorkflowGraph key={graph.detail?.run.runId ?? graph.workflow} {...graph} />}
+        {graph && (
+          <WorkflowGraph
+            key={graph.detail?.run.runId ?? graph.workflow}
+            {...graph}
+            onExpand={canExpand ? expand : undefined}
+          />
+        )}
       </GTProvider>,
     );
+  };
   let graph: Graph | undefined;
   let request = 0;
   let timer: number;
@@ -55,6 +67,11 @@ async function start(container: HTMLElement, uri: string) {
     if (message.method === "ui/notifications/host-context-changed" || message.id === 0) {
       const context = message.params ?? message.result?.hostContext;
       if (context?.theme) document.documentElement.style.colorScheme = context.theme;
+      if (context?.displayMode) {
+        canExpand =
+          context.displayMode === "inline" && context.availableDisplayModes?.includes("fullscreen");
+        if (ready) render(stale);
+      }
       if (message.id !== 0 || ready || !context) return;
       ready = true;
       post({ method: "ui/notifications/initialized", params: {} });

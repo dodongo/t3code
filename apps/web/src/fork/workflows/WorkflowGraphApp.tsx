@@ -7,7 +7,7 @@ import { useMcpAppPresentation } from "~/fork/mcpApps/mcpAppPanel";
 import { McpAppModeBar, McpAppModeChrome } from "~/fork/mcpApps/McpAppPresentation";
 import { randomUUID } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
-import type { GraphTarget } from "./graph";
+import type { GraphTarget } from "@t3tools/shared/workflowRunLinks";
 import { LiveWorkflowGraph } from "./LiveWorkflowGraph";
 
 export function WorkflowGraphApp({

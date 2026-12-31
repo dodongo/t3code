@@ -25,11 +25,13 @@ export function WorkflowGraph({
   detail,
   onOpenThread,
   openRun,
+  onExpand,
 }: {
   readonly snapshot: WorkflowRunsSnapshot;
   readonly workflow: string;
   readonly detail: WorkflowRunDetail | null;
   readonly onOpenThread?: ((thread: WorkflowThreadTarget) => void) | undefined;
+  readonly onExpand?: (() => void) | undefined;
   readonly openRun?: ((step?: WorkflowStep) => void) | undefined;
 }) {
   const inline = !onOpenThread;
@@ -90,6 +92,11 @@ export function WorkflowGraph({
         <span className="text-muted-foreground">
           {graph ? gt`Definition` : gt`Recorded steps only`}
         </span>
+        {onExpand && (
+          <Button size="sm" variant="outline" className="ms-auto min-h-10" onClick={onExpand}>
+            <T>Expand diagram</T>
+          </Button>
+        )}
         {inline && run && openRun && (
           <Button size="sm" variant="outline" className="ms-auto" onClick={() => openRun()}>
             <T>Open run</T>

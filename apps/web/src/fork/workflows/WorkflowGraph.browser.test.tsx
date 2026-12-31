@@ -182,5 +182,6 @@ it("reserves only matching built-in workflow cards", () => {
   });
   expect(workflowGraphTarget({ ...app, attachmentId: "file" })).toBeNull();
   expect(workflowGraphTarget({ ...app, server: "other" })).toBeNull();
+  expect(workflowGraphTarget({ ...app, resourceUri: "ui://t3-workflow/run/%61" })).toBeNull();
   expect(workflowGraphTarget({ ...app, resourceUri: "ui://t3-workflow/run/%" })).toBeNull();
 });

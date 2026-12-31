@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts/workflow";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 
-export type GraphTarget = { runId: string } | { workflow: string };
+import { parseWorkflowGraphUri, type GraphTarget } from "@t3tools/shared/workflowRunLinks";
 
 export function workflowGraphTarget(app: McpAppReference): GraphTarget | null {
   if (
@@ -15,14 +15,7 @@ export function workflowGraphTarget(app: McpAppReference): GraphTarget | null {
     (app.attachmentId !== "builtin:workflow-graph" && !app.attachmentId.endsWith("-html"))
   )
     return null;
-  const match = /^ui:\/\/t3-workflow\/(run|definition)\/([^/?#]+)$/.exec(app.resourceUri);
-  if (!match?.[2]) return null;
-  try {
-    const name = decodeURIComponent(match[2]);
-    return match[1] === "run" ? { runId: name } : { workflow: name };
-  } catch {
-    return null;
-  }
+  return parseWorkflowGraphUri(app.resourceUri);
 }
 
 type Node = WorkflowGraph["nodes"][number];
