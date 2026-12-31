@@ -1,0 +1,20 @@
+@import "tailwindcss" source(none);
+@source "./WorkflowGraph.tsx";
+@theme {
+  --color-background: Canvas;
+  --color-foreground: CanvasText;
+  --color-muted: color-mix(in srgb, CanvasText 8%, Canvas);
+  --color-muted-foreground: color-mix(in srgb, CanvasText 72%, Canvas);
+  --color-border: color-mix(in srgb, CanvasText 20%, Canvas);
+  --color-info: light-dark(#2563eb, #60a5fa);
+  --color-info-foreground: light-dark(#1d4ed8, #93c5fd);
+  --color-destructive: light-dark(#b91c1c, #fca5a5);
+}
+#root {
+  padding: 0.75rem;
+  color: CanvasText;
+  background: Canvas;
+}
+button {
+  cursor: pointer;
+}

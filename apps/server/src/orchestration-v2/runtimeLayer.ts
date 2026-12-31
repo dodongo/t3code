@@ -389,7 +389,6 @@ const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       McpAppModelContext.layer,
-      layerWorkflowsProvided,
       layerOrchestratorProvided,
       layerThreadManagementProvided,
       layerProviderSessionManagerProvided,
@@ -453,7 +452,7 @@ export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(
 export const layerProduction = Layer.mergeAll(
   layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
-  layerCore,
+  layerCore.pipe(Layer.provide(layerWorkflowsProvided)),
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,

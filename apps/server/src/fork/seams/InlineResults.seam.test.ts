@@ -4,7 +4,11 @@ import { expect, it } from "@effect/vitest";
 import { EventId, MessageId, ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -73,7 +77,12 @@ const tools = Layer.mergeAll(
   Layer.provide(liveThreadsLayer),
   Layer.provide(ThreadViewers.layer),
   Layer.provide(PreviewBrowser.layer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-inline-results-" })),
+  Layer.provideMerge(
+    Layer.effect(
+      ServerConfig.ServerConfig,
+      Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, staticDir: config.baseDir })),
+    ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-inline-results-" }))),
+  ),
   Layer.provide(DocumentText.layer),
   Layer.provide(FetchHttpClient.layer),
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
@@ -202,6 +211,10 @@ it.effect("publishes direct and nested results once even when the caller discard
       });
     }
     expect((yield* projections.getThreadProjection(threadId)).turnItems).toEqual(turnItems);
+    yield* fs.writeFileString(
+      config.baseDir + "/workflow-graph.html",
+      '<html><head></head><body data-uri="__WORKFLOW_URI__"></body></html>',
+    );
     expect((yield* call(visualize, { workflow: "demo/watch" })).structuredContent).toEqual({
       shown: true,
     });
@@ -216,10 +229,18 @@ it.effect("publishes direct and nested results once even when the caller discard
         t3McpApp: {
           server: "t3-workflow",
           tool: "visualize",
-          attachmentId: "builtin:workflow-graph",
+          attachmentId: expect.stringMatching(/-html$/),
           resourceUri: "ui://t3-workflow/definition/demo%2Fwatch",
         },
       },
     });
+    const item = items.at(-1);
+    const app = item?.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
+    expect(app).toBeDefined();
+    const document = yield* fs.readFileString(
+      config.attachmentsDir + "/" + app?.attachmentId + ".html",
+    );
+    expect(document).toContain('data-uri="ui://t3-workflow/definition/demo%2Fwatch"');
+    expect(document).toContain("Content-Security-Policy");
   }).pipe(Effect.provide(tools)),
 );

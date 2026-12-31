@@ -112,6 +112,7 @@
       "entry": [
         "src/epubPreviewMain.tsx!",
         "src/components/wrapped/mobileWrappedEntry.tsx!",
+        "src/fork/workflows/workflowDocument.tsx!",
         "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",

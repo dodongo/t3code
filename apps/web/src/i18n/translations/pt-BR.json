@@ -13061,6 +13061,7 @@
   "ebdbfc3978ed3f47": "Abrir conversa do agente",
   "dcdd052a4b37a041": "Saída",
   "d00eb73e516f706c": ["Nenhuma execução registrada para", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
+  "602df181306008a5": "Cannot refresh workflow. Retrying…",
   "01e0f21b030a9d9e": "Mostrar no painel lateral",
   "8d9e208aef08827f": "Preencher campo",
   "c35882268e443ba5": "Não foi possível carregar todos os membros do grupo.",

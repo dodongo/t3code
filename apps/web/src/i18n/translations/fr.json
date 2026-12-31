@@ -13160,6 +13160,7 @@
   "ebdbfc3978ed3f47": "Ouvrir le fil de l’agent",
   "dcdd052a4b37a041": "Sortie",
   "d00eb73e516f706c": ["Aucune exécution enregistrée pour", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
+  "602df181306008a5": "Cannot refresh workflow. Retrying…",
   "01e0f21b030a9d9e": "Afficher dans le panneau latéral",
   "8d9e208aef08827f": "Remplir le champ",
   "c35882268e443ba5": "Impossible de charger tous les membres du groupe.",

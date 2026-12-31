@@ -1,6 +1,9 @@
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   ProjectId,
+  RunId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
@@ -214,6 +217,90 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   );
 
 describe("McpAppRequests", () => {
+  const graph = {
+    ...app,
+    server: "t3-workflow",
+    tool: "visualize",
+    resourceUri: "ui://t3-workflow/definition/demo%2Fwatch",
+  };
+  it.effect("reads only the published graph without a running provider", () =>
+    Effect.gen(function* () {
+      const runId = RunId.make("caller");
+      const id = derive.runSignalTurnItem({ runId, signal: "inline:event:1" });
+      yield* seedAppThread({
+        live: false,
+        item: {
+          ...appItem({ t3McpApp: graph }, "t3-workflow.visualize"),
+          id,
+          runId,
+          status: "completed",
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+        },
+      });
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const target = { threadId, itemId: id };
+      assert.deepEqual(yield* requests.toolInfo({ ...target, name: "visualize" }), {
+        callable: false,
+        readOnly: true,
+      });
+      const result = yield* requests.readResource({ ...target, uri: graph.resourceUri });
+      assert.deepEqual(result.contents, [
+        {
+          uri: graph.resourceUri,
+          mimeType: "application/json",
+          text: JSON.stringify({
+            workflow: "demo/watch",
+            snapshot: {
+              workflows: [{ name: "demo/watch", version: 1, triggers: [] }],
+              scheduled: [],
+              runs: [],
+              questions: [],
+            },
+            detail: null,
+          }),
+        },
+      ]);
+      assert.equal(
+        yield* reason(
+          requests.readResource({ ...target, uri: "ui://t3-workflow/definition/private" }),
+        ),
+        "not-an-app",
+      );
+      assert.equal(
+        yield* reason(requests.callTool({ ...target, name: "visualize", arguments: {} })),
+        "tool-not-callable",
+      );
+    }).pipe(
+      Effect.provide(makeLayer()),
+      Effect.provideService(
+        Workflows.Workflows,
+        Workflows.Workflows.of({
+          ...Workflows.disabled,
+          watch: Stream.make({
+            workflows: [
+              { name: "demo/watch", version: 1, triggers: [] },
+              { name: "private", version: 1, triggers: [] },
+            ],
+            questions: [],
+            runs: [],
+          }),
+        }),
+      ),
+    ),
+  );
+  it.effect("rejects provider output imitating a built-in graph", () =>
+    Effect.gen(function* () {
+      yield* seedAppThread({ item: appItem({ t3McpApp: graph }, "t3-workflow.visualize") });
+      const requests = yield* McpAppRequests.McpAppRequests;
+      assert.equal(
+        yield* reason(requests.readResource({ threadId, itemId, uri: graph.resourceUri })),
+        "not-an-app",
+      );
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   const makeMcpApps = () => {
     const calls: Array<{ server: string; tool: string }> = [];
     const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {

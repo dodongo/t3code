@@ -13947,6 +13947,7 @@
   "ebdbfc3978ed3f47": "Otwórz wątek agenta",
   "dcdd052a4b37a041": "Wynik",
   "d00eb73e516f706c": ["Nie zarejestrowano wykonania kroku", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
+  "602df181306008a5": "Cannot refresh workflow. Retrying…",
   "01e0f21b030a9d9e": "Pokaż w panelu bocznym",
   "8d9e208aef08827f": "Fill field",
   "c35882268e443ba5": "Nie udało się wczytać wszystkich członków grupy.",

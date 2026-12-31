@@ -12841,6 +12841,7 @@
   "ebdbfc3978ed3f47": "Öppna agenttråd",
   "dcdd052a4b37a041": "Utdata",
   "d00eb73e516f706c": ["Ingen körning registrerad för", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
+  "602df181306008a5": "Cannot refresh workflow. Retrying…",
   "01e0f21b030a9d9e": "Visa i sidopanelen",
   "8d9e208aef08827f": "Fyll i fältet",
   "c35882268e443ba5": "Det gick inte att läsa in alla gruppmedlemmar.",

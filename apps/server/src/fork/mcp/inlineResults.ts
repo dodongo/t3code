@@ -18,7 +18,7 @@ export type InlineOutput =
       readonly t3McpApp: {
         readonly server: "t3-workflow";
         readonly tool: "visualize";
-        readonly attachmentId: "builtin:workflow-graph";
+        readonly attachmentId: string;
         readonly resourceUri: string;
       };
     };

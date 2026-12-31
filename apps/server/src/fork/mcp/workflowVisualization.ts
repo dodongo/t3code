@@ -1,4 +1,9 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { ServerConfig, resolveStaticDir } from "../../config.ts";
+import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -26,7 +31,14 @@ export const toolkit = Toolkit.make(
     success: Schema.Struct({ shown: Schema.Literal(true) }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
-    dependencies: [McpInvocationContext.McpInvocationContext, ThreadManagementService, Workflows],
+    dependencies: [
+      McpInvocationContext.McpInvocationContext,
+      ThreadManagementService,
+      Workflows,
+      ServerConfig,
+      FileSystem.FileSystem,
+      Path.Path,
+    ],
   })
     .annotate(Tool.Title, "Show workflow graph")
     .annotate(Tool.Readonly, true)
@@ -50,7 +62,8 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       if (resourceUri.length > 4096)
         return yield* invalid("Workflow graph URI exceeds 4096 characters.");
       const publish = yield* ForkHooks.inlinePublisher(caller);
-      if (!publish) return yield* invalid("No active thread can display the workflow graph.");
+      if (!publish || !caller.caller)
+        return yield* invalid("No active thread can display the workflow graph.");
       const workflows = yield* Workflows;
       if (runId !== undefined) {
         yield* workflows.get(runId).pipe(Effect.mapError(() => invalid("Workflow run not found.")));
@@ -64,14 +77,42 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
           return yield* invalid("Workflow definition not found.");
         }
       }
-      yield* publish({
-        t3McpApp: {
-          server: "t3-workflow",
-          tool: "visualize",
-          attachmentId: "builtin:workflow-graph",
-          resourceUri,
-        },
-      });
+      const config = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = config.staticDir ?? (yield* resolveStaticDir());
+      const unavailable = () =>
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Cannot load the workflow graph. Build the web client first.",
+        });
+      if (!dir) return yield* unavailable();
+      const template = yield* fs
+        .readFileString(path.join(dir, "workflow-graph.html"))
+        .pipe(Effect.mapError(unavailable));
+      if (!template.includes("__WORKFLOW_URI__")) return yield* unavailable();
+      const app = yield* snapshotMcpApp({
+        attachmentsDir: config.attachmentsDir,
+        threadId: caller.caller.id,
+        server: "t3-workflow",
+        tool: "visualize",
+        resourceUri,
+        contents: [
+          {
+            uri: resourceUri,
+            mimeType: MCP_APP_MIME_TYPE,
+            text: template.replace("__WORKFLOW_URI__", resourceUri),
+          },
+        ],
+      }).pipe(Effect.mapError(unavailable));
+      if (!app) return yield* unavailable();
+      yield* publish({ t3McpApp: { ...app, server: "t3-workflow", tool: "visualize" } }).pipe(
+        Effect.onError(() =>
+          fs
+            .remove(path.join(config.attachmentsDir, `${app.attachmentId}.html`), { force: true })
+            .pipe(Effect.catch(Effect.logWarning)),
+        ),
+      );
       return { shown: true } as const;
     }),
   ),

@@ -13355,6 +13355,7 @@
   "ebdbfc3978ed3f47": "Agenten-Thread öffnen",
   "dcdd052a4b37a041": "Ausgabe",
   "d00eb73e516f706c": ["Keine Ausführung erfasst für", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
+  "602df181306008a5": "Cannot refresh workflow. Retrying…",
   "01e0f21b030a9d9e": "In Seitenleiste anzeigen",
   "8d9e208aef08827f": "Feld ausfüllen",
   "c35882268e443ba5": "Nicht alle Gruppenmitglieder konnten geladen werden.",

@@ -1,10 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   WorkflowRunDetail,
   WorkflowRunsSnapshot,
   WorkflowStep,
 } from "@t3tools/contracts/workflow";
-import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
@@ -18,77 +16,8 @@ import { T, useGT, Var } from "gt-react";
 import { useState, useRef, useLayoutEffect } from "react";
 import type { WorkflowThreadTarget } from "~/components/workflows/WorkflowRunFeed";
 import { Button } from "~/components/ui/button";
-import { cn } from "~/lib/utils";
-import { useEnvironmentQuery } from "~/state/query";
-import { serverEnvironment } from "~/state/server";
-import { type GraphNode, type GraphTarget, workflowGraphNodes } from "./graph";
-
-export function LiveWorkflowGraph({
-  environmentId,
-  target,
-  onOpenThread,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly target: GraphTarget;
-  readonly onOpenThread?: (thread: WorkflowThreadTarget) => void;
-}) {
-  const navigate = useNavigate();
-  const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-  const requested = "runId" in target ? target.runId : undefined;
-  const name = "workflow" in target ? target.workflow : undefined;
-  const definition = live.data?.workflows.find((item) => item.name === name);
-  const latest =
-    definition &&
-    live.data?.runs.find((item) => item.workflow === name && item.version === definition.version);
-  const runId = requested ?? latest?.runId;
-  const detail = useEnvironmentQuery(
-    runId === undefined ? null : serverEnvironment.workflowRun({ environmentId, input: { runId } }),
-  );
-  if (live.error || (runId && detail.error))
-    return <p role="alert">{live.error ?? detail.error}</p>;
-  if (!live.data || (runId && detail.data?.run.runId !== runId))
-    return (
-      <p role="status">
-        <T>Loading workflow…</T>
-      </p>
-    );
-  const workflow = name ?? detail.data?.run.workflow;
-  if (!workflow || (name && !definition))
-    return (
-      <p role="alert">
-        <T>Workflow definition not found.</T>
-      </p>
-    );
-  return (
-    <WorkflowGraph
-      key={runId ?? workflow}
-      snapshot={live.data}
-      workflow={workflow}
-      detail={runId ? detail.data : null}
-      onOpenThread={onOpenThread}
-      openRun={(step) => {
-        if (!runId) return;
-        void navigate({
-          to: "/workflows",
-          search: {
-            env: environmentId,
-            run: runId,
-            ...(step?.threadId
-              ? {
-                  pane: [
-                    {
-                      thread: step.threadId,
-                      ...(step.environmentId ? { env: step.environmentId } : {}),
-                    },
-                  ],
-                }
-              : {}),
-          },
-        });
-      }}
-    />
-  );
-}
+import { cn } from "~/lib/cn";
+import { type GraphNode, workflowGraphNodes } from "./graph";
 
 export function WorkflowGraph({
   snapshot,
@@ -101,7 +30,7 @@ export function WorkflowGraph({
   readonly workflow: string;
   readonly detail: WorkflowRunDetail | null;
   readonly onOpenThread?: ((thread: WorkflowThreadTarget) => void) | undefined;
-  readonly openRun: (step?: WorkflowStep) => void;
+  readonly openRun?: ((step?: WorkflowStep) => void) | undefined;
 }) {
   const inline = !onOpenThread;
   const gt = useGT();
@@ -161,7 +90,7 @@ export function WorkflowGraph({
         <span className="text-muted-foreground">
           {graph ? gt`Definition` : gt`Recorded steps only`}
         </span>
-        {inline && run && (
+        {inline && run && openRun && (
           <Button size="sm" variant="outline" className="ms-auto" onClick={() => openRun()}>
             <T>Open run</T>
           </Button>
@@ -325,11 +254,15 @@ export function WorkflowGraph({
             ids={ids}
             nodes={nodes}
             jump={jump}
-            openRun={(step) => {
-              if (onOpenThread && step?.threadId) {
-                onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
-              } else openRun(step);
-            }}
+            openRun={
+              !onOpenThread
+                ? openRun
+                : (step) => {
+                    if (onOpenThread && step?.threadId) {
+                      onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
+                    } else openRun?.(step);
+                  }
+            }
           />
         </div>
       )}
@@ -348,7 +281,7 @@ function NodeInspector({
   readonly ids: ReadonlyMap<string, number>;
   readonly nodes: readonly GraphNode[];
   readonly jump: (index: number) => void;
-  readonly openRun: (step?: WorkflowStep) => void;
+  readonly openRun?: ((step?: WorkflowStep) => void) | undefined;
 }) {
   const gt = useGT();
   const [visit, setVisit] = useState("");
@@ -404,7 +337,7 @@ function NodeInspector({
             </p>
             <time>{new Date(step.startedAt).toLocaleString()}</time>
           </div>
-          {step.threadId && (
+          {step.threadId && openRun && (
             <Button size="sm" variant="outline" onClick={() => openRun(step)}>
               <T>Open agent thread</T>
             </Button>

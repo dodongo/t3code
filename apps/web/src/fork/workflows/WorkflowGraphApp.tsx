@@ -8,7 +8,7 @@ import { McpAppModeBar, McpAppModeChrome } from "~/fork/mcpApps/McpAppPresentati
 import { randomUUID } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import type { GraphTarget } from "./graph";
-import { LiveWorkflowGraph } from "./WorkflowGraph";
+import { LiveWorkflowGraph } from "./LiveWorkflowGraph";
 
 export function WorkflowGraphApp({
   environmentId,

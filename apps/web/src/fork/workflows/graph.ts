@@ -12,7 +12,7 @@ export function workflowGraphTarget(app: McpAppReference): GraphTarget | null {
   if (
     app.server !== "t3-workflow" ||
     app.tool !== "visualize" ||
-    app.attachmentId !== "builtin:workflow-graph"
+    (app.attachmentId !== "builtin:workflow-graph" && !app.attachmentId.endsWith("-html"))
   )
     return null;
   const match = /^ui:\/\/t3-workflow\/(run|definition)\/([^/?#]+)$/.exec(app.resourceUri);

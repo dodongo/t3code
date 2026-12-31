@@ -174,6 +174,9 @@ it("reserves only matching built-in workflow cards", () => {
     resourceUri: "ui://t3-workflow/definition/demo%2Fscan",
   };
   expect(workflowGraphTarget(app)).toEqual({ workflow: "demo/scan" });
+  expect(workflowGraphTarget({ ...app, attachmentId: "thread-app-id-html" })).toEqual({
+    workflow: "demo/scan",
+  });
   expect(workflowGraphTarget({ ...app, resourceUri: "ui://t3-workflow/run/123" })).toEqual({
     runId: "123",
   });

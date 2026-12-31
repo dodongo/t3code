@@ -84,11 +84,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
     const app: McpAppReference | undefined =
       item?.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
-    if (
-      item === null ||
-      app === undefined ||
-      !(yield* routing.allowed(app))
-    ) {
+    if (item === null || app === undefined || !(yield* routing.allowed(app))) {
       return yield* fail(input.threadId, "not-an-app");
     }
     const target = workflowResourceTarget(item, app);
@@ -97,11 +93,10 @@ const make = Effect.gen(function* () {
     return { app, providerThreadId: item.providerThreadId, target };
   });
 
-  const resolve = Effect.fn("McpAppRequests.resolve")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly itemId: TurnItemId;
-  }) {
-    const { app, providerThreadId, target } = yield* resolveApp(input);
+  const resolve = Effect.fn("McpAppRequests.resolve")(function* (
+    input: { readonly threadId: ThreadId },
+    { app, providerThreadId, target }: Effect.Success<ReturnType<typeof resolveApp>>,
+  ) {
     if (target !== undefined || providerThreadId === null)
       return yield* fail(input.threadId, "tool-not-callable");
     const projection = yield* threadManagement
@@ -136,9 +131,9 @@ const make = Effect.gen(function* () {
   });
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
-    const { target } = yield* resolveApp(input);
-    if (target !== undefined) return { callable: false, readOnly: true };
-    const resolved = yield* resolve(input);
+    const source = yield* resolveApp(input);
+    if (source.target !== undefined) return { callable: false, readOnly: true };
+    const resolved = yield* resolve(input, source);
     const tool = yield* findTool(input.threadId, resolved, input.opener ? undefined : input.name);
     const title = tool === undefined ? undefined : toolTitle(tool);
     return {
@@ -150,7 +145,7 @@ const make = Effect.gen(function* () {
   });
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
-    const resolved = yield* resolve(input);
+    const resolved = yield* resolve(input, yield* resolveApp(input));
     // Enforce hidden-tool restrictions server-side; client checks cannot enforce the spec.
     const tool = yield* findTool(input.threadId, resolved, input.name);
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
@@ -169,18 +164,20 @@ const make = Effect.gen(function* () {
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (
     input: McpAppReadResourceInput,
   ) {
-    const { app, target } = yield* resolveApp(input);
+    const source = yield* resolveApp(input);
+    const { app, target } = source;
     if (target !== undefined) {
-      if (input.uri !== app.resourceUri || !(yield* routing.allowed(app, input.uri)))
-        return yield* fail(input.threadId, "not-an-app");
+      if (input.uri !== app.resourceUri) return yield* fail(input.threadId, "not-an-app");
       if (workflows === undefined) return yield* fail(input.threadId, "request-failed");
       const data = yield* readWorkflowResource(workflows, target).pipe(
         Effect.mapError(() => fail(input.threadId, "request-failed")),
       );
       if (data === null) return yield* fail(input.threadId, "request-failed");
-      return { contents: [{ uri: input.uri, mimeType: "application/json", text: JSON.stringify(data) }] };
+      return {
+        contents: [{ uri: input.uri, mimeType: "application/json", text: encodeJson(data) }],
+      };
     }
-    const resolved = yield* resolve(input);
+    const resolved = yield* resolve(input, source);
     if (!(yield* routing.allowed(resolved.app, input.uri)))
       return yield* fail(input.threadId, "not-an-app");
     return yield* resolved.mcpApps
