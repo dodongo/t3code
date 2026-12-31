@@ -212,6 +212,83 @@ describe("OrchestratorMcpService secret cards", () => {
     }),
   );
 
+  it.effect("a delayed task can ask after its turn finishes and closes its own card on stop", () =>
+    Effect.gen(function* () {
+      const projection = parentProjection([]);
+      const run = { ...projection.runs[0]!, status: "completed" as const };
+      const cards = new Map<string, string>();
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (_, fields, filter) =>
+            Effect.succeed({
+              ...projection,
+              runs: filter?.runIds?.includes(run.id) ? [run] : [],
+              turnItems: Array.from(
+                cards,
+                ([id, secretStatus]) => ({ id, type: "secret_request", secretStatus }) as never,
+              ),
+            }),
+          dispatch: (command) => {
+            if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
+            cards.set(command.turnItemId, command.secretStatus);
+            return Effect.succeed({} as never);
+          },
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({ trackTaskCard: () => Effect.void }),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const input = { label: "Synthetic", reason: "Test", clientRequestId: "same" };
+        const live = new Set(["one", "two"]);
+        const ask = (namespace: string) =>
+          service.requestSecret(
+            {
+              ...scope,
+              codemodeOwner: {
+                namespace,
+                runId: run.id,
+                nodeId: run.rootNodeId!,
+                state: () => (live.has(namespace) ? "running" : "closed"),
+              },
+            },
+            input,
+          );
+        yield* TestClock.adjust("31 seconds");
+        assert.equal(
+          (yield* Effect.flip(service.requestSecret(scope, input))).code,
+          "parent_not_active",
+        );
+        const first = yield* Effect.forkChild(ask("one"));
+        yield* TestClock.adjust("1 second");
+        const second = yield* Effect.forkChild(ask("two"));
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual([...cards.values()], ["pending", "pending"]);
+        live.delete("one");
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Fiber.join(first)).status, "cancelled");
+        assert.deepEqual([...cards.values()], ["cancelled", "pending"]);
+        cards.set([...cards.keys()][1]!, "declined");
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Fiber.join(second)).status, "declined");
+        assert.equal((yield* Effect.flip(ask("one"))).code, "parent_not_active");
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorService.pipe(
+            Layer.provide(Layer.merge(dependencies, layerServerConfig)),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect("shows each value a command writes in its own card, which closes after showMs", () =>
     Effect.gen(function* () {
       const dispatched = yield* Queue.unbounded<{

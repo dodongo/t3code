@@ -126,7 +126,9 @@ export const withService = Effect.fn("SecretRequestDeliveryTest.withService")(fu
         Effect.yieldNow.pipe(
           Effect.as({
             thread: { projectId },
-            runs: [{ id: "run-1", status: options.runStatus ?? "running" }],
+            runs: [
+              { id: "run-1", rootNodeId: "node-root", status: options.runStatus ?? "running" },
+            ],
             turnItems: [
               {
                 id: options.turnItemId ?? turnItemId,

@@ -564,10 +564,23 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           .resolve(parseBearerToken(request) ?? "")
           .pipe(Effect.map((scope) => scope !== undefined)),
       );
+    const ownerKey = request.headers["x-t3-codemode-owner"];
+    const codemodeOwner =
+      ownerKey === undefined
+        ? undefined
+        : Option.getOrUndefined(forkHooks)?.codemodeTasks?.resolveOwner(
+            ownerKey,
+            admitted,
+            yield* Clock.currentTimeMillis,
+          );
+    if (ownerKey !== undefined && !codemodeOwner) return HttpServerResponse.empty({ status: 403 });
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        codemodeOwner ? { ...admitted, codemodeOwner } : admitted,
+      ),
       (request) =>
         Option.isSome(forkHooks)
           ? Effect.provideService(request, ForkHooks, forkHooks.value)

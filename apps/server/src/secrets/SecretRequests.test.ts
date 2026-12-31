@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -221,6 +221,34 @@ it.effect("works in threads with long ids, such as a delegated subagent's", () =
     { threadId: delegatedThreadId },
   );
 });
+
+it.effect("only the original live background task can receive an answer after completion", () =>
+  withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        let live = false;
+        yield* service.trackTaskCard(turnItemId, {
+          namespace: "test",
+          runId: RunId.make("run-1"),
+          nodeId: NodeId.make("node-root"),
+          state: () => (live ? "running" : "closed"),
+        });
+        const answer = service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "save", secret: "synthetic" },
+        });
+        assert.include((yield* Effect.flip(answer)).message, "has stopped");
+        assert.equal(dispatched.length, 0);
+        live = true;
+        yield* answer;
+        assert.equal(dispatched.length, 1);
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(yield* service.consume({ ref, projectId }), "synthetic");
+      }).pipe(Effect.scoped),
+    { runStatus: "completed" },
+  ),
+);
 
 it.effect("refuses an answer once the agent that asked has stopped", () =>
   withService(

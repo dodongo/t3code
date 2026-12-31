@@ -9,7 +9,7 @@ import {
   SECRET_DISPLAY_PREFIX,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts/secretRequest";
-import { TurnItemId, type CommandId } from "@t3tools/contracts/baseSchemas";
+import { TurnItemId, type CommandId, type RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -27,6 +27,7 @@ import type {
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Metrics from "../../observability/Metrics.ts";
 import * as SecretPipe from "../../secrets/secretPipe.ts";
+import { secretIsLive, taskSecretPrefix } from "./secretOwner.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -66,6 +67,7 @@ export const makeSecretTools = Effect.fnUntraced(function* (
   loadThreadCaller: (
     scope: McpInvocationScope,
     operation: string,
+    ownerRunId?: RunId,
   ) => Effect.Effect<
     { scope: McpThreadInvocationScope; parent: Pick<OrchestrationV2ThreadProjection, "runs"> },
     OrchestratorMcpFailure
@@ -86,6 +88,35 @@ export const makeSecretTools = Effect.fnUntraced(function* (
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const secretRequests = yield* SecretRequests.SecretRequests;
 
+  const resolveSecret = Effect.fnUntraced(function* (
+    scope: McpInvocationScope,
+    toolName: string,
+    clientRequestId: string | undefined,
+  ) {
+    const { scope: threadScope, parent } = yield* loadThreadCaller(
+      scope,
+      toolName,
+      scope.codemodeOwner?.runId,
+    );
+    const threadId = threadScope.thread.threadId;
+    const owner = scope.codemodeOwner;
+    const run = owner
+      ? parent.runs.find((candidate) => candidate.id === owner.runId)
+      : ThreadManagementService.latestActiveRun(parent);
+    if (
+      !run?.rootNodeId ||
+      run.providerInstanceId !== threadScope.thread.providerInstanceId ||
+      !secretIsLive(owner, run, yield* Clock.currentTimeMillis)
+    ) {
+      return yield* failure(
+        "parent_not_active",
+        `${toolName === "show_secret" ? "Showing" : "Asking for"} a secret requires an active run owned by this MCP provider session.`,
+      );
+    }
+    const key = `${run.id}:${owner ? `${owner.namespace}:` : ""}${yield* requestKey(clientRequestId)}`;
+    return { threadId, runId: run.id, nodeId: run.rootNodeId, key };
+  });
+
   const askSecretCard = Effect.fn("OrchestratorMcpService.askSecretCard")(function* (
     scope: McpInvocationScope,
     toolName: string,
@@ -100,24 +131,14 @@ export const makeSecretTools = Effect.fnUntraced(function* (
       readonly clientRequestId?: string | undefined;
     },
   ) {
-    const { scope: threadScope, parent } = yield* loadThreadCaller(scope, toolName);
-    const threadId = threadScope.thread.threadId;
-    const run = ThreadManagementService.latestActiveRun(parent);
-    if (
-      run === undefined ||
-      run.rootNodeId === null ||
-      run.providerInstanceId !== threadScope.thread.providerInstanceId
-    ) {
-      return yield* failure(
-        "parent_not_active",
-        "Asking for a secret requires an active run owned by this MCP provider session.",
-      );
-    }
-    const runId = run.id;
-    const nodeId = run.rootNodeId;
-    const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
+    const { threadId, runId, nodeId, key } = yield* resolveSecret(
+      scope,
+      toolName,
+      input.clientRequestId,
+    );
+    const owner = scope.codemodeOwner;
     const turnItemId = TurnItemId.make(
-      `turn-item:secret-request:${encodeURIComponent(threadId)}:${encodeURIComponent(key)}`,
+      `${owner ? taskSecretPrefix : "turn-item:secret-request:"}${encodeURIComponent(threadId)}:${encodeURIComponent(key)}`,
     );
     const record = (secretStatus: "pending" | "cancelled") =>
       threadManagement
@@ -154,63 +175,66 @@ export const makeSecretTools = Effect.fnUntraced(function* (
       ),
     );
 
-    const answered = yield* Effect.acquireUseRelease(
-      record("pending"),
-      () =>
-        Effect.gen(function* () {
-          while (true) {
-            const projection = yield* threadManagement
-              .getThreadRecords(threadId, ["runs", "turnItems"], {
-                runIds: [runId],
-                turnItemTypes: ["secret_request"],
-                messageRoles: [],
-              })
-              .pipe(
-                Effect.mapError((error) =>
-                  failure(
-                    "orchestration_error",
-                    `Unable to read the secret request: ${errorMessage(error)}`,
+    const answered = yield* Effect.gen(function* () {
+      if (owner)
+        yield* secretRequests
+          .trackTaskCard(turnItemId, owner)
+          .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      return yield* Effect.acquireUseRelease(
+        record("pending"),
+        () =>
+          Effect.gen(function* () {
+            while (true) {
+              const projection = yield* threadManagement
+                .getThreadRecords(threadId, ["runs", "turnItems"], {
+                  runIds: [runId],
+                  turnItemTypes: ["secret_request"],
+                  messageRoles: [],
+                })
+                .pipe(
+                  Effect.mapError((error) =>
+                    failure(
+                      "orchestration_error",
+                      `Unable to read the secret request: ${errorMessage(error)}`,
+                    ),
                   ),
-                ),
-              );
-            const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
-            const current = projection.runs.find((candidate) => candidate.id === runId);
-            if (item?.type === "secret_request" && item.secretStatus !== "pending") {
-              if (
-                item.secretStatus === "cancelled" &&
-                current !== undefined &&
-                !ThreadManagementService.isTerminalRunStatus(current.status) &&
-                current.rootNodeId === nodeId
-              ) {
-                return "cancelled_in_run" as const;
+                );
+              const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
+              const current = projection.runs.find((candidate) => candidate.id === runId);
+              if (item?.type === "secret_request" && item.secretStatus !== "pending") {
+                if (
+                  item.secretStatus === "cancelled" &&
+                  current !== undefined &&
+                  !ThreadManagementService.isTerminalRunStatus(current.status) &&
+                  current.rootNodeId === nodeId
+                ) {
+                  return "cancelled_in_run" as const;
+                }
+                return item.secretStatus;
               }
-              return item.secretStatus;
+              if (
+                !current ||
+                current.rootNodeId !== nodeId ||
+                !secretIsLive(owner, current, yield* Clock.currentTimeMillis)
+              ) {
+                yield* record("cancelled");
+                return "cancelled" as const;
+              }
+              yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
-            if (
-              current === undefined ||
-              ThreadManagementService.isTerminalRunStatus(current.status)
-            ) {
-              yield* record("cancelled");
-              return "cancelled" as const;
-            }
-            if (current.rootNodeId !== nodeId) {
-              yield* record("cancelled");
-              return "cancelled" as const;
-            }
-            yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
-          }
-        }).pipe(
-          Effect.timeoutOption(
-            Duration.millis(
-              Math.min(
-                input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
-                MAX_SECRET_REQUEST_TIMEOUT_MS,
+          }).pipe(
+            Effect.timeoutOption(
+              Duration.millis(
+                Math.min(
+                  input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
+                  MAX_SECRET_REQUEST_TIMEOUT_MS,
+                ),
               ),
             ),
           ),
-        ),
-      (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
-    );
+        (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
+      );
+    }).pipe(Effect.scoped);
     if (Option.isSome(answered) && answered.value === "cancelled_in_run") {
       yield* threadManagement
         .awaitActiveSteerDelivery(threadId)
@@ -242,19 +266,6 @@ export const makeSecretTools = Effect.fnUntraced(function* (
 
   return {
     requestSecret: Effect.fn("OrchestratorMcpService.requestSecret")(function* (scope, input) {
-      const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "request_secret");
-      const threadId = threadScope.thread.threadId;
-      const run = ThreadManagementService.latestActiveRun(parent);
-      if (
-        run === undefined ||
-        run.rootNodeId === null ||
-        run.providerInstanceId !== threadScope.thread.providerInstanceId
-      ) {
-        return yield* failure(
-          "parent_not_active",
-          "Asking for a secret requires an active run owned by this MCP provider session.",
-        );
-      }
       if (
         input.fields !== undefined &&
         (input.value !== undefined || input.delivery === "secretRef")
@@ -282,11 +293,16 @@ export const makeSecretTools = Effect.fnUntraced(function* (
             'A pasted `value` is saved as a file. Leave out `delivery: "secretRef"`.',
           );
         }
+        const { threadId, key } = yield* resolveSecret(
+          scope,
+          "request_secret",
+          input.clientRequestId,
+        );
         const file = yield* secretRequests
           .savePasted({
             threadId,
             requestNamespace: scope.requestNamespace,
-            requestKey: yield* requestKey(input.clientRequestId),
+            requestKey: key,
             value: input.value,
           })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
@@ -294,7 +310,7 @@ export const makeSecretTools = Effect.fnUntraced(function* (
         yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "saved_pasted" });
         return { status: "saved" as const, file };
       }
-      const { status, turnItemId } = yield* askSecretCard(scope, "request_secret", {
+      const { status, threadId, turnItemId } = yield* askSecretCard(scope, "request_secret", {
         label: input.label,
         reason: input.reason,
         url: input.url,
@@ -322,22 +338,13 @@ export const makeSecretTools = Effect.fnUntraced(function* (
     }),
 
     showSecret: Effect.fn("OrchestratorMcpService.showSecret")(function* (scope, input) {
-      const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "show_secret");
-      const threadId = threadScope.thread.threadId;
-      const run = ThreadManagementService.latestActiveRun(parent);
-      if (
-        run === undefined ||
-        run.rootNodeId === null ||
-        run.providerInstanceId !== threadScope.thread.providerInstanceId
-      ) {
-        return yield* failure(
-          "parent_not_active",
-          "Showing a secret requires an active run owned by this MCP provider session.",
-        );
-      }
-      const runId = run.id;
-      const nodeId = run.rootNodeId;
-      const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
+      const { threadId, runId, nodeId, key } = yield* resolveSecret(
+        scope,
+        "show_secret",
+        input.clientRequestId,
+      );
+      const source = scope.codemodeOwner;
+      const owner = source && { ...source, state: (now: number) => source.state(now, true) };
       const showMs = input.showMs ?? DEFAULT_SHOW_SECRET_MS;
       const runIsLive = threadManagement
         .getThreadRecords(threadId, ["runs"], {
@@ -346,14 +353,18 @@ export const makeSecretTools = Effect.fnUntraced(function* (
           messageRoles: [],
         })
         .pipe(
-          Effect.map((records) => {
-            const current = records.runs.find((candidate) => candidate.id === runId);
-            return (
-              current !== undefined &&
-              !ThreadManagementService.isTerminalRunStatus(current.status) &&
-              current.rootNodeId === nodeId
-            );
-          }),
+          Effect.flatMap((records) =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now) => {
+                const current = records.runs.find((candidate) => candidate.id === runId);
+                return (
+                  current !== undefined &&
+                  secretIsLive(owner, current, now) &&
+                  current.rootNodeId === nodeId
+                );
+              }),
+            ),
+          ),
           Effect.orElseSucceed(() => false),
         );
       let closed = false;
@@ -361,9 +372,16 @@ export const makeSecretTools = Effect.fnUntraced(function* (
         value: Redacted.Redacted<string>,
       ) {
         const cardKey = yield* requestKey(undefined);
-        const turnItemId = TurnItemId.make(`${SECRET_DISPLAY_PREFIX}${cardKey}`);
+        if (!(yield* runIsLive)) return;
+        const turnItemId = TurnItemId.make(
+          `${SECRET_DISPLAY_PREFIX}${owner ? "task:" : ""}${cardKey}`,
+        );
+        if (owner) yield* secretRequests.trackTaskCard(turnItemId, owner);
         const until = (yield* Clock.currentTimeMillis) + showMs;
-        yield* secretRequests.showDisplay({ threadId, turnItemId }, { value, expiresAt: until });
+        yield* secretRequests.showDisplay(
+          { threadId, turnItemId },
+          { value, expiresAt: until, ...(owner ? { owner } : {}) },
+        );
         const record = (secretStatus: "pending" | "cancelled") =>
           threadManagement.dispatch({
             type: "secret_request.record",

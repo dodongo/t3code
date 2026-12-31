@@ -10134,7 +10134,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("selects the latest waiting secret only from active runs", () =>
+  it.effect("selects the latest waiting secret from live runs and completed task owners", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
@@ -10277,6 +10277,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(
           [thread?.pendingRuntimeRequest?.userOnly, memoryShell.pendingRuntimeRequest?.userOnly],
           terminal ? [undefined, undefined] : [true, true],
+        );
+      }
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed',payload_json = json_set(payload_json, '$.status','completed') WHERE run_id = ${runId}`;
+      for (const [index, id] of [
+        "turn-item:secret-task:a",
+        "turn-item:secret-show:task:b",
+      ].entries()) {
+        yield* addSecret(id, 10 + index, "waiting");
+        const thread = (yield* projectionStore.getShellSnapshot()).threads.find(
+          (t) => t.id === threadId,
+        );
+        assert.equal(thread?.pendingRuntimeRequest?.id, id);
+        assert.equal(
+          ProjectionStore.threadShellFromProjection(
+            yield* projectionStore.getThreadProjection(threadId),
+          ).pendingRuntimeRequest?.id,
+          id,
         );
       }
     }),

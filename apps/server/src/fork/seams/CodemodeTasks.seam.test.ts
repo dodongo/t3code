@@ -158,7 +158,7 @@ const setup = ({ failures = 0, pausePublication = 0, instance = "codex-stack" } 
             modelSelection: thread.modelSelection,
             providerThreadId: id,
             userMessageId: MessageId.make("prompt"),
-            rootNodeId: null,
+            rootNodeId: NodeId.make("node:test"),
             activeAttemptId: null,
             status: "running",
             requestedAt: now,
@@ -170,10 +170,14 @@ const setup = ({ failures = 0, pausePublication = 0, instance = "codex-stack" } 
         },
       ],
     });
-    const request = (body: unknown, providerSessionId = "owner") =>
+    const request = (body: unknown, providerSessionId = "owner", token?: string) =>
       handle(
         HttpServerRequest.fromWeb(
-          new Request("http://localhost/mcp", { method: "POST", body: JSON.stringify(body) }),
+          new Request("http://localhost/mcp", {
+            method: "POST",
+            ...(token ? { headers: { "x-t3-codemode-owner": token } } : {}),
+            body: JSON.stringify(body),
+          }),
         ),
         { ...scope, thread: { threadId, providerSessionId, providerInstanceId } },
         Effect.sync(() => {
@@ -431,6 +435,44 @@ it.effect("keeps each task's identity and outcome when batching queued results",
       outcome: "failed",
       codemodeResults: results,
     });
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("binds an inline invocation to exactly its own Codemode lease across handoff", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, request, post } = yield* setup();
+    const prepare = { ...running, status: "prepare", timeoutMs: 60000 };
+    const token = (yield* request(prepare)).headers["x-t3-codemode-owner"]!;
+    const caller = {
+      ...scope,
+      thread: { threadId, providerSessionId: "owner", providerInstanceId },
+    };
+    const owner = codemodeTasks.resolveOwner(token, caller, 0)!;
+    expect(owner.runId).toBe(runId);
+    expect(owner.state(0)).toBe("inline");
+    expect(
+      codemodeTasks.resolveOwner(
+        token,
+        { ...caller, thread: { ...caller.thread, providerSessionId: "other" } },
+        0,
+      ),
+    ).toBeUndefined();
+    expect((yield* request(running, "other", token)).status).toBe(409);
+    yield* TestClock.adjust("31 seconds");
+    expect((yield* request(running, "owner", token)).status).toBe(200);
+    expect(owner.state(31000)).toBe("running");
+    expect(owner.state(60000)).toBe("closed");
+    expect(yield* post(success)).toBe(204);
+    expect(owner.state(31000)).toBe("closed");
+    const next = (yield* request(prepare)).headers["x-t3-codemode-owner"]!;
+    expect(next).not.toBe(token);
+    const pipeOwner = codemodeTasks.resolveOwner(next, caller, 31000)!;
+    expect((yield* request({ taskId, status: "release" }, "owner", next)).status).toBe(204);
+    expect(codemodeTasks.resolveOwner(next, caller, 31000)).toBeUndefined();
+    expect(pipeOwner.state(31000)).toBe("closed");
+    expect(pipeOwner.state(31000, true)).toBe("inline");
+    expect(owner.state(31000, true)).toBe("closed");
+    expect((yield* request(running, "owner", token)).status).toBe(409);
   }).pipe(Effect.scoped, Effect.provide(stores)),
 );
 

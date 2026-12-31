@@ -2611,22 +2611,22 @@ function secretRequestAsPendingInput(
   };
 }
 
-/**
- * A secret card is answered while its agent waits in the run. A link card's
- * agent asked without waiting, so the card waits on the user after its run,
- * until the user writes in the thread again or a later run completes, either of
- * which moves past it. The shell SQL checks the later run in its link queries.
- */
 const waitsOnUser = (
   item: OrchestrationV2TurnItem,
   liveRunIds: ReadonlySet<RunId>,
+  completedRunIds: ReadonlySet<RunId>,
   latestUserAuthoredMessageAt: DateTime.Utc | null,
   latestCompletedRunRequestedAt: DateTime.Utc | null,
 ) =>
   (item.type === "link_request" &&
     linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
     linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
-  (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
+  (item.type === "secret_request" &&
+    item.runId !== null &&
+    (liveRunIds.has(item.runId) ||
+      (completedRunIds.has(item.runId) &&
+        (item.id.startsWith("turn-item:secret-task:") ||
+          item.id.startsWith("turn-item:secret-show:task:")))));
 
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
@@ -2667,6 +2667,9 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const completedRunIds = new Set(
+    runs.filter((run) => run.status === "completed").map((run) => run.id),
+  );
   const runlessWork =
     activityRun === null && isProviderNativeSubagentThread(projection.thread)
       ? (projection.nodes.findLast((node) => node.kind === "root_turn" && node.runId === null) ??
@@ -2709,6 +2712,7 @@ export function threadShellFromProjection(
             waitsOnUser(
               item,
               liveRunIds,
+              completedRunIds,
               latestUserAuthoredMessageAt,
               latestCompletedRunRequestedAt,
             ),
@@ -13710,15 +13714,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS pending_request_payload_json,
               (
                 SELECT secret.payload_json
-                -- Keep runs outermost and read only live items, so a running run's settled
-                -- history is never fetched. The status IN term must match active_run_idx exactly.
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                CROSS JOIN orchestration_v2_projection_turn_items secret
+                FROM orchestration_v2_projection_turn_items secret
                   INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND secret.thread_id = t.thread_id AND secret.run_id = r.run_id
+                CROSS JOIN orchestration_v2_projection_runs r
+                WHERE secret.thread_id = t.thread_id AND r.thread_id = t.thread_id AND r.run_id = secret.run_id
+                  AND (r.status IN ('preparing', 'starting', 'running', 'waiting') OR
+                    (r.status = 'completed' AND (secret.turn_item_id GLOB 'turn-item:secret-task:*' OR secret.turn_item_id GLOB 'turn-item:secret-show:task:*')))
                   AND secret.status IN ('pending', 'running', 'waiting')
                   AND secret.type = 'secret_request' AND secret.status = 'waiting'
                 ORDER BY secret.updated_at DESC, secret.turn_item_id DESC

@@ -37,6 +37,7 @@ import {
   codemodeTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -61,6 +62,12 @@ const decode = Schema.decodeUnknownOption(
   Schema.Union([
     Schema.Struct({
       taskId,
+      status: Schema.Literal("prepare"),
+      timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_147_483_647 })),
+    }),
+    Schema.Struct({ taskId, status: Schema.Literal("release") }),
+    Schema.Struct({
+      taskId,
       status: Schema.Literal("running"),
       startedAtMs: Schema.optional(
         Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8_640_000_000_000_000 })),
@@ -80,6 +87,18 @@ const decode = Schema.decodeUnknownOption(
 
 type StopOutcome = "stopped" | "unconfirmed" | "not_running" | "unsupported";
 
+interface Owner {
+  readonly namespace: string;
+  readonly id: string;
+  readonly caller: McpThreadCaller;
+  readonly runId: RunId;
+  readonly nodeId: NonNullable<OrchestrationV2Run["rootNodeId"]>;
+  readonly provider: ProviderThreadId;
+  readonly session: ProviderSessionId;
+  readonly expiresAt: number;
+  task?: Task;
+  releasedInline?: boolean;
+}
 interface Task {
   source?: { itemId: TurnItemId; description: string };
   operation?: string | undefined;
@@ -109,6 +128,36 @@ interface Services {
 export const makeCodemodeTasks = Effect.gen(function* () {
   const publications = yield* RcMap.make({ lookup: (_: ThreadId) => Semaphore.make(1) });
   const active = new Map<string, Task>();
+  const owners = new Map<string, Owner>();
+  const resolveOwner = (token: string, invocation: McpInvocationScope, now: number) => {
+    const owner = owners.get(token);
+    const caller = invocation.thread;
+    if (
+      !owner ||
+      !caller ||
+      invocation.client ||
+      caller.threadId !== owner.caller.threadId ||
+      caller.providerInstanceId !== owner.caller.providerInstanceId ||
+      caller.providerSessionId !== owner.caller.providerSessionId
+    )
+      return;
+    const state = (time: number, displayPipe = false): "inline" | "running" | "closed" => {
+      if (displayPipe && owner.releasedInline) return "inline";
+      if (owners.get(token) !== owner || time >= owner.expiresAt) return "closed";
+      if (!owner.task) return "inline";
+      return active.get(owner.id) === owner.task && !Deferred.isDoneUnsafe(owner.task.done)
+        ? "running"
+        : "closed";
+    };
+    if (state(now) === "closed") return;
+    return {
+      id: owner.id,
+      namespace: owner.namespace,
+      runId: owner.runId,
+      nodeId: owner.nodeId,
+      state,
+    } as const;
+  };
   const sessionLeases = (instance: string) => instance === "pi" || instance === "antigravity";
   const acceptsCodemode = (instance: string) =>
     instance === "codex-stack" || instance === "claudeAgent" || sessionLeases(instance);
@@ -175,6 +224,16 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     credential?: string,
     provider?: OrchestrationV2ProviderThread,
   ) => {
+    for (const [key, owner] of owners) {
+      if (
+        owner.caller.threadId === threadId &&
+        (!credential || owner.caller.providerSessionId === credential) &&
+        (!provider ||
+          (provider.id === owner.provider &&
+            (owner.session !== provider.providerSessionId || !canHoldTasks(provider))))
+      )
+        owners.delete(key);
+    }
     for (const task of active.values()) {
       if (
         task.caller.threadId !== threadId ||
@@ -373,6 +432,69 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         );
         if (!body) return 400;
         const existing = active.get(body.taskId);
+        const token = request.headers["x-t3-codemode-owner"];
+        if (body.status === "prepare") {
+          const shell = yield* projections.getThreadShell(caller.threadId);
+          if (
+            !shell?.activeRunId ||
+            shell.archivedAt !== null ||
+            shell.deletedAt !== null ||
+            !shell.activeProviderThreadId
+          )
+            return 409;
+          const records = yield* projections.getThreadRecords(
+            caller.threadId,
+            ["runs", "providerThreads"],
+            { runIds: [shell.activeRunId] },
+          );
+          const run = records.runs.find((r) => r.id === shell.activeRunId);
+          const provider = records.providerThreads.find(
+            (p) =>
+              p.id === shell.activeProviderThreadId &&
+              p.providerInstanceId === caller.providerInstanceId,
+          );
+          if (
+            !run?.rootNodeId ||
+            !["preparing", "starting", "running", "waiting"].includes(run.status) ||
+            run.providerInstanceId !== caller.providerInstanceId ||
+            !provider?.providerSessionId ||
+            run.providerThreadId !== provider.id
+          )
+            return 409;
+          const key = SecureRandom.uuidV4Unsafe();
+          const time = DateTime.toEpochMillis(yield* DateTime.now);
+          let count = 0;
+          for (const [k, entry] of owners) {
+            if (entry.expiresAt <= time) owners.delete(k);
+            else if (entry.caller.threadId === caller.threadId) count++;
+          }
+          if (count >= 64) return 429;
+          owners.set(key, {
+            namespace: SecureRandom.uuidV4Unsafe(),
+            id: body.taskId,
+            caller,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            provider: provider.id,
+            session: provider.providerSessionId,
+            expiresAt: time + body.timeoutMs,
+          });
+          return HttpServerResponse.empty({ status: 200, headers: { "x-t3-codemode-owner": key } });
+        }
+        if (body.status === "release") {
+          if (!token) return 403;
+          const owner = resolveOwner(
+            token,
+            invocation,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          );
+          const entry = owners.get(token);
+          if (owner?.id === body.taskId && entry && !entry.task) {
+            entry.releasedInline = true;
+            owners.delete(token);
+          }
+          return 204;
+        }
         if (body.status !== "running") {
           if (
             !existing ||
@@ -422,6 +544,18 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           .toArray();
         if (siblings.length >= 16) return 429;
         const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const owner = token === undefined ? undefined : owners.get(token);
+        if (
+          token !== undefined &&
+          (!owner ||
+            owner.task ||
+            owner.id !== body.taskId ||
+            owner.runId !== shell.activeRunId ||
+            owner.provider !== provider.id ||
+            owner.session !== provider.providerSessionId ||
+            !resolveOwner(token, invocation, now))
+        )
+          return 409;
         const task: Task = {
           startedAt: DateTime.formatIso(
             DateTime.makeUnsafe(Math.min(now, body.startedAtMs ?? now)),
@@ -438,9 +572,13 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           lock: Semaphore.makeUnsafe(1),
         };
         yield* Effect.acquireRelease(
-          Effect.sync(() => active.set(task.id, task)),
+          Effect.sync(() => {
+            active.set(task.id, task);
+            if (owner) owner.task = task;
+          }),
           () =>
             Effect.gen(function* () {
+              if (token) owners.delete(token);
               if (
                 Deferred.isDoneUnsafe(task.done) &&
                 (active.get(task.id) === task || (yield* Deferred.await(task.done)) === "finished")
@@ -712,6 +850,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     return { message, absorbed };
   };
   return {
+    resolveOwner,
     sessionLeases,
     recordLaunch,
     overlay,

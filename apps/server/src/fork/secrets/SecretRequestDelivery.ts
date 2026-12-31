@@ -42,7 +42,11 @@ type HeldValue = {
 };
 
 export function makeSecretDisplays() {
-  type Display = { readonly value: SecretDisplay["value"]; readonly expiresAt: number };
+  type Display = {
+    readonly owner?: import("../mcp/secretOwner.ts").SecretOwner;
+    readonly value: SecretDisplay["value"];
+    readonly expiresAt: number;
+  };
   const active = new Map<string, Display & { readonly threadId: ThreadId }>();
   const dismissDisplay = ({ threadId, turnItemId }: SecretDisplayInput) =>
     Effect.sync(() => {
@@ -60,7 +64,9 @@ export function makeSecretDisplays() {
     readDisplay: ({ threadId, turnItemId }: SecretDisplayInput) =>
       Effect.map(Clock.currentTimeMillis, (now): SecretDisplay | null => {
         const entry = active.get(turnItemId);
-        return entry?.threadId === threadId && now < entry.expiresAt
+        return entry?.threadId === threadId &&
+          now < entry.expiresAt &&
+          entry.owner?.state(now) !== "closed"
           ? { value: entry.value, remainingMs: entry.expiresAt - now }
           : null;
       }),

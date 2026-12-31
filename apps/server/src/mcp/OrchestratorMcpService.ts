@@ -1708,10 +1708,13 @@ const make = Effect.gen(function* () {
   const loadThreadCaller = Effect.fn("OrchestratorMcpService.loadThreadCaller")(function* (
     scope: McpInvocationScope,
     operation: string,
+    ownerRunId?: RunId,
   ) {
     yield* requireCapability(scope);
     const threadScope = yield* requireThreadScope(scope, operation);
-    const parent = yield* loadCallerRecords(threadScope.thread.threadId, ["runs"]);
+    const parent = yield* ownerRunId
+      ? loadThreadRecords(threadScope.thread.threadId, ["runs"], { runIds: [ownerRunId] })
+      : loadCallerRecords(threadScope.thread.threadId, ["runs"]);
     return { scope: threadScope, parent } as const;
   });
 

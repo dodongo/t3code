@@ -8,6 +8,7 @@ import {
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import {
+  SECRET_DISPLAY_PREFIX,
   SecretRequestError,
   type SecretRequestAnswerInput,
 } from "@t3tools/contracts/secretRequest";
@@ -24,6 +25,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { makeSecretRequestDelivery } from "../fork/live.ts";
+import { type SecretOwner, secretIsLive, taskSecretPrefix } from "../fork/mcp/secretOwner.ts";
 import type { SecretRequestExtensions } from "../fork/secrets/SecretRequestDelivery.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
@@ -57,6 +59,10 @@ function answerValues(
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
+    readonly trackTaskCard: (
+      id: string,
+      owner: SecretOwner,
+    ) => Effect.Effect<void, SecretRequestError, import("effect/Scope").Scope>;
     readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
@@ -136,6 +142,7 @@ const make = Effect.gen(function* () {
 
   // One answer at a time: fields are stored one by one, so two racing answers could otherwise
   // each keep some of their values on one card.
+  const taskCards = new Map<string, SecretOwner>();
   const answerLock = yield* Semaphore.make(1);
   const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
     input,
@@ -158,7 +165,10 @@ const make = Effect.gen(function* () {
       return yield* new SecretRequestError({ reason: "already_answered" });
     }
     const run = records.runs.find((candidate) => candidate.id === item.runId);
-    if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
+    const owner = taskCards.get(item.id);
+    const taskCard =
+      item.id.startsWith(taskSecretPrefix) || item.id.startsWith(SECRET_DISPLAY_PREFIX + "task:");
+    if (!run || (taskCard && !owner) || !secretIsLive(owner, run, yield* Clock.currentTimeMillis)) {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
@@ -189,6 +199,13 @@ const make = Effect.gen(function* () {
           removeField,
         );
       }).pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+    }
+    if (
+      owner &&
+      (taskCards.get(item.id) !== owner || owner.state(yield* Clock.currentTimeMillis) === "closed")
+    ) {
+      yield* removeAnswered(input.threadId, item);
+      return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
     const secretStatus = values === undefined ? "declined" : "saved";
     yield* threadManagement
@@ -271,6 +288,19 @@ const make = Effect.gen(function* () {
   }, answerLock.withPermits(1));
 
   return SecretRequests.of({
+    trackTaskCard: Effect.fn("SecretRequests.trackTaskCard")((id, owner) =>
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          if (taskCards.has(id))
+            return yield* new SecretRequestError({ reason: "already_answered" });
+          taskCards.set(id, owner);
+        }),
+        () =>
+          Effect.sync(() => {
+            taskCards.delete(id);
+          }),
+      ),
+    ),
     answer,
     savedRef,
     consume: delivery.consume,
