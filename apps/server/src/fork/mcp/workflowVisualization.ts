@@ -12,11 +12,13 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { Workflows } from "../../workflows/Workflows.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 
-const invalid = (message: string) => new OrchestratorMcpFailure({ code: "invalid_request", message });
+const invalid = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
 
 export const toolkit = Toolkit.make(
   Tool.make("t3_workflow_visualize", {
-    description: "Show a workflow graph in this thread. Supply either a runId to show run progress or a workflow definition name to show the definition.",
+    description:
+      "Show a workflow graph in this thread. Supply either a runId to show run progress or a workflow definition name to show the definition.",
     parameters: Schema.Struct({
       runId: Schema.optional(Schema.String),
       workflow: Schema.optional(Schema.String),
@@ -36,14 +38,17 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
     Effect.gen(function* () {
       const target = runId ?? workflow;
       if ((runId !== undefined && workflow !== undefined) || !target || target.length > 4096) {
-        return yield* invalid("Supply exactly one nonempty runId or workflow name within the URI limit.");
+        return yield* invalid(
+          "Supply exactly one nonempty runId or workflow name within the URI limit.",
+        );
       }
       const encoded = yield* Effect.try({
         try: () => encodeURIComponent(target),
         catch: () => invalid("Invalid workflow target encoding."),
       });
       const resourceUri = `ui://t3-workflow/${runId === undefined ? "definition" : "run"}/${encoded}`;
-      if (resourceUri.length > 4096) return yield* invalid("Workflow graph URI exceeds 4096 characters.");
+      if (resourceUri.length > 4096)
+        return yield* invalid("Workflow graph URI exceeds 4096 characters.");
       const publish = yield* ForkHooks.inlinePublisher(caller);
       if (!publish) return yield* invalid("No active thread can display the workflow graph.");
       const workflows = yield* Workflows;
@@ -51,12 +56,22 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         yield* workflows.get(runId).pipe(Effect.mapError(() => invalid("Workflow run not found.")));
       } else {
         const first = yield* Stream.runHead(workflows.watch);
-        if (!Option.isSome(first) || !("workflows" in first.value) ||
-          !first.value.workflows.some(({ name }) => name === workflow)) {
+        if (
+          !Option.isSome(first) ||
+          !("workflows" in first.value) ||
+          !first.value.workflows.some(({ name }) => name === workflow)
+        ) {
           return yield* invalid("Workflow definition not found.");
         }
       }
-      yield* publish({ t3McpApp: { server: "t3-workflow", tool: "visualize", attachmentId: "builtin:workflow-graph", resourceUri } });
+      yield* publish({
+        t3McpApp: {
+          server: "t3-workflow",
+          tool: "visualize",
+          attachmentId: "builtin:workflow-graph",
+          resourceUri,
+        },
+      });
       return { shown: true } as const;
     }),
   ),

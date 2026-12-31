@@ -72,12 +72,20 @@ export const layerInlineResults = Layer.effect(
                 parentItemId: null,
                 ordinal: 0,
                 status: "completed",
-                title: html ? output.htmlRender.title : workflow ? "Workflow graph" : "Sent a message",
+                title: html
+                  ? output.htmlRender.title
+                  : workflow
+                    ? "Workflow graph"
+                    : "Sent a message",
                 startedAt: now,
                 completedAt: now,
                 updatedAt: now,
                 type: "dynamic_tool",
-                toolName: html ? HTML_RENDER_TOOL_NAME : workflow ? "t3-workflow.visualize" : SEND_TO_USER_TOOL_NAME,
+                toolName: html
+                  ? HTML_RENDER_TOOL_NAME
+                  : workflow
+                    ? "t3-workflow.visualize"
+                    : SEND_TO_USER_TOOL_NAME,
                 input: {},
                 output,
               },

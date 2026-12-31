@@ -1218,6 +1218,7 @@ it.effect("publishes optional workflow graphs, including loops", () =>
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const snapshot = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        if (!("workflows" in snapshot)) throw new Error("Expected initial snapshot");
         expect(snapshot.workflows.find(({ name }) => name === "loop")?.graph).toEqual(graph);
         expect(snapshot.workflows.find(({ name }) => name === "plain")).not.toHaveProperty("graph");
       }),
@@ -1226,13 +1227,19 @@ it.effect("publishes optional workflow graphs, including loops", () =>
         workflow("plain", options, () => Effect.void),
       ],
     );
-  }),
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it("rejects invalid graph metadata at definition time", () => {
   const node = { id: "a", label: "A" };
   for (const nodes of [
+    [],
     [node, node],
+    [
+      { ...node, step: "repeat" },
+      { ...node, id: "b", step: "repeat" },
+    ],
+    [{ ...node, next: [{ to: "a" }, { to: "a" }] }],
     [{ ...node, next: [{ to: "missing" }] }],
     [{ ...node, step: "*" }],
     [{ ...node, step: "a*b" }],
@@ -2596,13 +2603,21 @@ it.effect(
           // The first look only notes when it is next due.
           yield* workflows.sweep;
           assert.deepStrictEqual(yield* nightly(workflows), []);
+          const nextSlot = Effect.gen(function* () {
+            const snapshot = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+            return snapshot.scheduled?.find((slot) => slot.workflow === "nightly")?.nextAt;
+          });
+          const due = yield* nextSlot;
+          assert.match(String(due), /^1970-01-01T01:/);
           // A start that fails is tried again, not passed over for the next time it is due.
           ticks.refused = true;
           yield* TestClock.adjust("61 minutes");
           yield* workflows.sweep;
           assert.deepStrictEqual(yield* nightly(workflows), []);
+          assert.equal(yield* nextSlot, due);
           ticks.refused = false;
           yield* workflows.sweep;
+          assert.match(String(yield* nextSlot), /^1970-01-01T02:/);
           yield* workflows.sweep;
           const [run] = yield* nightly(workflows);
           assert.equal((yield* nightly(workflows)).length, 1);

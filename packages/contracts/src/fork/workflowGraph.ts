@@ -22,13 +22,22 @@ const Node = Schema.Struct({
 
 export const WorkflowGraph = Schema.Struct({
   triggeredBy: Schema.optionalKey(Text),
-  nodes: Schema.Array(Node).check(Schema.isMaxLength(128)),
+  nodes: Schema.Array(Node).check(Schema.isMinLength(1), Schema.isMaxLength(128)),
 }).check(
   Schema.makeFilter(({ nodes }) => {
     const ids = new Set(nodes.map(({ id }) => id));
     if (ids.size !== nodes.length) return "Graph node IDs must be unique";
+    const patterns = new Set<string>();
     for (const node of nodes) {
+      if (node.step) {
+        if (patterns.has(node.step)) return "Graph step patterns must be unique";
+        patterns.add(node.step);
+      }
+      const edges = new Set<string>();
       for (const edge of node.next ?? []) {
+        const key = JSON.stringify([edge.to, edge.label]);
+        if (edges.has(key)) return "Graph edges must be unique";
+        edges.add(key);
         if (!ids.has(edge.to))
           return `Graph edge from ${node.id} points to unknown node ${edge.to}`;
       }

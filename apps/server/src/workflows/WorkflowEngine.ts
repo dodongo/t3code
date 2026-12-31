@@ -102,6 +102,7 @@ const RESUME_LOOKS = 80;
 const WATCH_SETTLE = Duration.millis(100);
 // What a watcher was last sent, as text to compare against, by run and by question.
 interface Sent {
+  readonly scheduled: readonly { workflow: string; nextAt: string }[];
   readonly runs: Map<string, string>;
   readonly questions: Map<string, { runId: string; name: string; text: string }>;
 }
@@ -432,7 +433,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   );
   // A daily schedule saved under an id that followed its spelling keeps that id, for its next
   // time and for the keys of its runs: a time it has started is then not started again.
-  const savedIds = yield* store.triggerIds;
+  const savedTimes = new Map(
+    (yield* store.triggerTimes).map((row) => [row.trigger_id, row.next_at]),
+  );
+  const savedIds = [...savedTimes.keys()];
   const stateId = (
     definition: WorkflowDefinition,
     trigger: Exclude<WorkflowDefinition["triggers"][number], { readonly kind: "webhook" }>,
@@ -456,6 +460,26 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     ),
   );
+  const scheduled = new Map<string, { workflow: string; nextAt: string }>();
+  for (const definition of latestDefinitions) {
+    for (const trigger of definition.triggers) {
+      if (trigger.kind !== "schedule") continue;
+      const id = stateId(definition, trigger);
+      const nextAt = savedTimes.get(id);
+      if (nextAt !== undefined) scheduled.set(id, { workflow: definition.name, nextAt });
+    }
+  }
+  let slots = [...scheduled.values()];
+  const saveSchedule = Effect.fn("Workflows.saveSchedule")(function* (
+    id: string,
+    workflow: string,
+    nextAt: string,
+  ) {
+    yield* store.triggerSet(id, nextAt);
+    scheduled.set(id, { workflow, nextAt });
+    slots = [...scheduled.values()];
+    yield* PubSub.publish(store.changes, null);
+  });
   const unrepresentableSchedules = new Set<string>();
   const slotCorrections = makeSlotCorrections();
   let schedulesSweptAt: DateTime.DateTime | undefined;
@@ -480,14 +504,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             schedulesSweptAt,
           );
           if (corrected !== null) {
-            yield* store.triggerSet(id, DateTime.formatIso(corrected));
+            yield* saveSchedule(id, definition.name, DateTime.formatIso(corrected));
             continue;
           }
           const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
           if (rezoned !== null) {
             // A crash can leave a time saved whose run has started: its new time is that same run.
             if (!(yield* store.runSeen(definition.name, `trigger:${id}:${due}`))) {
-              yield* store.triggerSet(id, DateTime.formatIso(rezoned));
+              yield* saveSchedule(id, definition.name, DateTime.formatIso(rezoned));
               continue;
             }
             nextAfter = rezoned;
@@ -532,7 +556,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           }
           continue;
         }
-        yield* store.triggerSet(id, nextAt.toISOString());
+        yield* saveSchedule(id, definition.name, nextAt.toISOString());
       }
     }
     schedulesSweptAt = now;
@@ -1184,7 +1208,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         };
         return {
           whole,
+          scheduled: slots,
           list: {
+            ...(slots.length ? { scheduled: slots } : {}),
             workflows: summaries,
             runs,
             questions: open,
@@ -1197,7 +1223,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         // A run writes several rows per step; one list answers a burst of them.
         Stream.fromSubscription(changes).pipe(
           // Debounce keeps one notification, so record every run before it drops the rest.
-          Stream.tap((runId) => Effect.sync(() => dirtyRuns.add(runId))),
+          Stream.tap((runId) =>
+            Effect.sync(() => {
+              if (runId !== null) dirtyRuns.add(runId);
+            }),
+          ),
           Stream.debounce(WATCH_SETTLE),
           Stream.mapEffect(() => snapshot),
         ),
@@ -1206,8 +1236,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         // A list with no difference is still sent: a client reads an open run's steps again on it.
         Stream.mapAccum(
           () => undefined as Sent | undefined,
-          (sent, { whole, list: next }) => {
+          (sent, { whole, list: next, scheduled }) => {
             const now: Sent = {
+              scheduled,
               runs: new Map(next.runs.map((run) => [run.runId, JSON.stringify(run)])),
               questions: new Map(
                 next.questions.map((question) => [
@@ -1221,6 +1252,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 ? next
                 : {
                     _tag: "changed",
+                    ...(sent.scheduled === scheduled ? {} : { scheduled }),
                     runs: next.runs.filter(
                       (run) => sent.runs.get(run.runId) !== now.runs.get(run.runId),
                     ),

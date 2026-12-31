@@ -28,6 +28,8 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
+import { workflowGraphTarget } from "~/fork/workflows/graph";
+import { WorkflowGraphApp } from "~/fork/workflows/WorkflowGraphApp";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
@@ -493,6 +495,18 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
   const ctx = use(TimelineRowCtx);
   const { awaitingUser } = use(TimelineRowActivityCtx);
 
+  const graph = workflowGraphTarget(row.mcpApp);
+  if (graph)
+    return (
+      <WorkflowGraphApp
+        key={row.mcpApp.resourceUri}
+        environmentId={ctx.activeThreadEnvironmentId}
+        target={graph}
+        awaitingUser={awaitingUser}
+        onFullscreenChange={(active) => ctx.onAppFullscreenChange(row.id, active)}
+        onPipChange={(active) => ctx.onAppPipChange(row.id, active)}
+      />
+    );
   return (
     <div className="min-w-0 px-1">
       <McpAppFrame

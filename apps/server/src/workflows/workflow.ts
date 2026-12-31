@@ -1069,6 +1069,8 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
   return definitionOf(name, options, body);
 };
 
+const decodeGraph = Schema.decodeSync(WorkflowGraph);
+
 const definitionOf = <P, PI, A, AI, EndError>(
   name: string,
   options: Parameters<typeof workflow<P, PI, A, AI, EndError>>[1],
@@ -1084,9 +1086,7 @@ const definitionOf = <P, PI, A, AI, EndError>(
   resumeAfter: options.resumeAfter ?? DEFAULT_RESUME_AFTER,
   triggers: options.triggers ?? [],
   asks: checkAskKinds(name, options.asks),
-  ...(options.graph === undefined
-    ? {}
-    : { graph: Schema.decodeUnknownSync(WorkflowGraph)(options.graph) }),
+  ...(options.graph === undefined ? {} : { graph: decodeGraph(options.graph) }),
   concurrency: options.concurrency,
   onEnd:
     options.onEnd === undefined

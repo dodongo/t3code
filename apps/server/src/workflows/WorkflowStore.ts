@@ -246,7 +246,7 @@ export const prefixUpperBound = (prefix: string): string | null => {
 export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
-    readonly changes: PubSub.PubSub<string>;
+    readonly changes: PubSub.PubSub<string | null>;
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -534,7 +534,7 @@ export class WorkflowStore extends Context.Service<
     readonly triggerNext: (triggerId: string) => Effect.Effect<string | undefined>;
     readonly triggerSet: (triggerId: string, nextAt: string) => Effect.Effect<void>;
     /** Forgets every trigger but these, so one that comes back starts over. */
-    readonly triggerIds: Effect.Effect<ReadonlyArray<string>>;
+    readonly triggerTimes: Effect.Effect<ReadonlyArray<{ trigger_id: string; next_at: string }>>;
     readonly triggersKeep: (triggerIds: ReadonlyArray<string>) => Effect.Effect<void>;
     /** The hook's token: the one kept for it, or `fresh` from now on. */
     readonly hookToken: (hookId: string, fresh: string) => Effect.Effect<string>;
@@ -616,7 +616,7 @@ export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* 
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const changes = yield* PubSub.unbounded<string>();
+  const changes = yield* PubSub.unbounded<string | null>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
@@ -1951,10 +1951,12 @@ export const make = Effect.gen(function* () {
         ON CONFLICT (trigger_id) DO UPDATE SET next_at = excluded.next_at
       `.pipe(Effect.orDie);
     }),
-    triggerIds: sql<{ trigger_id: string }>`SELECT trigger_id FROM workflow_triggers`.pipe(
-      Effect.map((rows) => rows.map((row) => row.trigger_id)),
+    triggerTimes: sql<{
+      trigger_id: string;
+      next_at: string;
+    }>`SELECT trigger_id,next_at FROM workflow_triggers`.pipe(
       Effect.orDie,
-      Effect.withSpan("WorkflowStore.triggerIds"),
+      Effect.withSpan("WorkflowStore.triggerTimes"),
     ),
     triggersKeep: Effect.fn("WorkflowStore.triggersKeep")(function* (triggerIds) {
       const kept = yield* sql<{ trigger_id: string }>`SELECT trigger_id FROM workflow_triggers`;

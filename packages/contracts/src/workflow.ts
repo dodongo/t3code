@@ -205,7 +205,12 @@ export const WorkflowRunsUnlisted = Schema.Struct({
 });
 export type WorkflowRunsUnlisted = typeof WorkflowRunsUnlisted.Type;
 
+const ScheduledSlots = Schema.Array(
+  Schema.Struct({ workflow: Schema.String, nextAt: Schema.String }),
+);
+
 export const WorkflowRunsSnapshot = Schema.Struct({
+  scheduled: Schema.optionalKey(ScheduledSlots),
   workflows: Schema.Array(WorkflowSummary),
   /** In a list, a large `result` is cut to its first line; the run alone has all of it. */
   runs: Schema.Array(WorkflowRun),
@@ -229,6 +234,7 @@ export type WorkflowRunsSnapshot = typeof WorkflowRunsSnapshot.Type;
 
 /** What changed in the runs list since the last frame a watcher was sent. */
 export const WorkflowRunsChange = Schema.TaggedStruct("changed", {
+  scheduled: Schema.optionalKey(ScheduledSlots),
   /** Runs new to the list or different from what was last sent. */
   runs: Schema.Array(WorkflowRun),
   /** Runs that left the list. */
@@ -274,6 +280,7 @@ export function applyWorkflowRunsUpdate(
   );
   return {
     ...base,
+    ...(update.scheduled === undefined ? {} : { scheduled: update.scheduled }),
     runs,
     questions,
     ...(update.unlisted === undefined ? {} : { unlisted: update.unlisted }),

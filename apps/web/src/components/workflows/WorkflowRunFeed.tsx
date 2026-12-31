@@ -94,6 +94,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
+import { LiveWorkflowGraph } from "~/fork/workflows/WorkflowGraph";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
@@ -279,6 +280,7 @@ export function WorkflowRunFeed({
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
   const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
   const panel = useRef<HTMLElement | null>(null);
+  const [graphOpen, setGraphOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
@@ -644,7 +646,29 @@ export function WorkflowRunFeed({
             )}
           </div>
         ))}
-        {withoutSteps ? null : (
+        <div className="mt-4 inline-flex rounded-lg bg-muted p-1">
+          <Button
+            size="sm"
+            variant={graphOpen ? "ghost" : "outline"}
+            aria-pressed={!graphOpen}
+            onClick={() => setGraphOpen(false)}
+          >
+            <T>Timeline</T>
+          </Button>
+          <Button
+            size="sm"
+            variant={graphOpen ? "outline" : "ghost"}
+            aria-pressed={graphOpen}
+            onClick={() => setGraphOpen(true)}
+          >
+            <T>Graph</T>
+          </Button>
+        </div>
+        {graphOpen ? (
+          <div className="mt-4">
+            <LiveWorkflowGraph environmentId={environmentId} target={{ runId: run.runId }} />
+          </div>
+        ) : withoutSteps ? null : (
           <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
             <WorkflowTimeline
               environmentId={environmentId}

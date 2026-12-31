@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -27,6 +28,8 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import * as Workflows from "../../workflows/Workflows.ts";
+import * as WorkflowVisualization from "../mcp/workflowVisualization.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { layerInlineResults } from "../mcp/inlineResults.ts";
 import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
@@ -36,6 +39,24 @@ const stores = EventSink.layer.pipe(
   Layer.provide(freshDatabase),
 );
 const tools = Layer.mergeAll(
+  McpHttpServer.toolkitRegistration(
+    WorkflowVisualization.toolkit,
+    WorkflowVisualization.handlers,
+  ).pipe(
+    Layer.provide(
+      Layer.succeed(
+        Workflows.Workflows,
+        Workflows.Workflows.of({
+          ...Workflows.disabled,
+          watch: Stream.make({
+            workflows: [{ name: "demo/watch", version: 1, triggers: [] }],
+            runs: [],
+            questions: [],
+          }),
+        }),
+      ),
+    ),
+  ),
   McpHttpServer.layerHtmlToolkit,
   McpHttpServer.layerMessageToolkit,
   McpHttpServer.layerToolSearch,
@@ -169,6 +190,36 @@ it.effect("publishes direct and nested results once even when the caller discard
     expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual(
       expect.arrayContaining(pages.map((id) => `${id}.html`)),
     );
+    const visualize = "t3_workflow_visualize";
+    for (const args of [
+      {},
+      { runId: "run", workflow: "demo/watch" },
+      { workflow: "missing" },
+      { runId: "missing" },
+    ]) {
+      expect(declaredFailure(yield* call(visualize, args))).toMatchObject({
+        code: "invalid_request",
+      });
+    }
     expect((yield* projections.getThreadProjection(threadId)).turnItems).toEqual(turnItems);
+    expect((yield* call(visualize, { workflow: "demo/watch" })).structuredContent).toEqual({
+      shown: true,
+    });
+    const items = (yield* projections.getThreadProjection(threadId)).turnItems;
+    expect(items).toHaveLength(5);
+    expect(items.at(-1)).toMatchObject({
+      threadId,
+      runId,
+      type: "dynamic_tool",
+      toolName: "t3-workflow.visualize",
+      output: {
+        t3McpApp: {
+          server: "t3-workflow",
+          tool: "visualize",
+          attachmentId: "builtin:workflow-graph",
+          resourceUri: "ui://t3-workflow/definition/demo%2Fwatch",
+        },
+      },
+    });
   }).pipe(Effect.provide(tools)),
 );
