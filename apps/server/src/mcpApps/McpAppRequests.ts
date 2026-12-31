@@ -1,3 +1,5 @@
+import { readWorkflowResource, workflowResourceTarget } from "../fork/mcp/workflowResource.ts";
+import { Workflows } from "../workflows/Workflows.ts";
 import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   McpAppRequestError,
@@ -62,6 +64,7 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
   const routing = yield* mcpAppRouting;
+  const workflows = Option.getOrUndefined(yield* Effect.serviceOption(Workflows));
 
   const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
@@ -84,19 +87,23 @@ const make = Effect.gen(function* () {
     if (
       item === null ||
       app === undefined ||
-      item.providerThreadId === null ||
       !(yield* routing.allowed(app))
     ) {
       return yield* fail(input.threadId, "not-an-app");
     }
-    return { app, providerThreadId: item.providerThreadId };
+    const target = workflowResourceTarget(item, app);
+    if (app.server === "t3-workflow" ? target === undefined : item.providerThreadId === null)
+      return yield* fail(input.threadId, "not-an-app");
+    return { app, providerThreadId: item.providerThreadId, target };
   });
 
   const resolve = Effect.fn("McpAppRequests.resolve")(function* (input: {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) {
-    const { app, providerThreadId } = yield* resolveApp(input);
+    const { app, providerThreadId, target } = yield* resolveApp(input);
+    if (target !== undefined || providerThreadId === null)
+      return yield* fail(input.threadId, "tool-not-callable");
     const projection = yield* threadManagement
       .getThreadRecords(input.threadId, ["providerThreads"])
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
@@ -129,6 +136,8 @@ const make = Effect.gen(function* () {
   });
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
+    const { target } = yield* resolveApp(input);
+    if (target !== undefined) return { callable: false, readOnly: true };
     const resolved = yield* resolve(input);
     const tool = yield* findTool(input.threadId, resolved, input.opener ? undefined : input.name);
     const title = tool === undefined ? undefined : toolTitle(tool);
@@ -160,6 +169,17 @@ const make = Effect.gen(function* () {
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (
     input: McpAppReadResourceInput,
   ) {
+    const { app, target } = yield* resolveApp(input);
+    if (target !== undefined) {
+      if (input.uri !== app.resourceUri || !(yield* routing.allowed(app, input.uri)))
+        return yield* fail(input.threadId, "not-an-app");
+      if (workflows === undefined) return yield* fail(input.threadId, "request-failed");
+      const data = yield* readWorkflowResource(workflows, target).pipe(
+        Effect.mapError(() => fail(input.threadId, "request-failed")),
+      );
+      if (data === null) return yield* fail(input.threadId, "request-failed");
+      return { contents: [{ uri: input.uri, mimeType: "application/json", text: JSON.stringify(data) }] };
+    }
     const resolved = yield* resolve(input);
     if (!(yield* routing.allowed(resolved.app, input.uri)))
       return yield* fail(input.threadId, "not-an-app");
@@ -193,7 +213,8 @@ const make = Effect.gen(function* () {
   const updateModelContext = Effect.fn("McpAppRequests.updateModelContext")(function* (
     input: McpAppUpdateModelContextInput,
   ) {
-    const { app } = yield* resolveApp(input);
+    const { app, target } = yield* resolveApp(input);
+    if (target !== undefined) return yield* fail(input.threadId, "not-an-app");
     // Context belongs only to the app's thread or its descendants.
     if (!(yield* descendsFrom(input.conversationThreadId, input.threadId))) {
       return yield* fail(input.threadId, "not-an-app");
