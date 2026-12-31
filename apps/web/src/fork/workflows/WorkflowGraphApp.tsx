@@ -66,7 +66,7 @@ export function WorkflowGraphApp({
             attachChrome={attachChrome}
           />
           <div className="h-full min-h-0 overflow-auto overscroll-contain p-3">
-            <LiveWorkflowGraph environmentId={environmentId} target={target} inline />
+            <LiveWorkflowGraph environmentId={environmentId} target={target} />
           </div>
         </div>
       </div>

@@ -666,7 +666,11 @@ export function WorkflowRunFeed({
         </div>
         {graphOpen ? (
           <div className="mt-4">
-            <LiveWorkflowGraph environmentId={environmentId} target={{ runId: run.runId }} />
+            <LiveWorkflowGraph
+              environmentId={environmentId}
+              target={{ runId: run.runId }}
+              onOpenThread={onOpenThread}
+            />
           </div>
         ) : withoutSteps ? null : (
           <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">

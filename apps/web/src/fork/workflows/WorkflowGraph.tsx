@@ -25,11 +25,11 @@ import { type GraphNode, type GraphTarget, workflowGraphNodes } from "./graph";
 export function LiveWorkflowGraph({
   environmentId,
   target,
-  inline = false,
+  onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly target: GraphTarget;
-  readonly inline?: boolean;
+  readonly onOpenThread?: (thread: { threadId: string; environmentId: string | null }) => void;
 }) {
   const navigate = useNavigate();
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -64,8 +64,12 @@ export function LiveWorkflowGraph({
       snapshot={live.data}
       workflow={workflow}
       detail={runId ? detail.data : null}
-      inline={inline}
+      inline={!onOpenThread}
       openRun={(step) => {
+        if (onOpenThread && step?.threadId) {
+          onOpenThread({ threadId: step.threadId, environmentId: step.environmentId });
+          return;
+        }
         if (!runId) return;
         void navigate({
           to: "/workflows",

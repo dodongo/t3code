@@ -6,8 +6,56 @@ import type {
 import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 import { render } from "../../../test/render";
-import { WorkflowGraph } from "./WorkflowGraph";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  toggleWorkflowPaneTab,
+  type WorkflowPaneState,
+} from "~/components/workflows/workflowPane.logic";
+import { LiveWorkflowGraph, WorkflowGraph } from "./WorkflowGraph";
 import { workflowGraphTarget } from "./graph";
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock(import("@tanstack/react-router"), async (original) => ({
+  ...(await original()),
+  useNavigate: () => navigate,
+}));
+vi.mock(import("~/state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      workflowsLive: (() => snapshot) as never,
+      workflowRun: (() => ({
+        ...detail,
+        steps: [{ ...step, name: "agent", kind: "agent", threadId: "new", environmentId: "peer" }],
+      })) as never,
+    },
+  };
+});
+vi.mock(import("~/state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: ((data: unknown) => ({ data, error: null })) as never,
+}));
+
+it("opens native agent links beside existing tabs without navigating away", async () => {
+  let panes: WorkflowPaneState = { pane: [{ thread: "first" }] };
+  await using screen = await render(
+    <LiveWorkflowGraph
+      environmentId={EnvironmentId.make("local")}
+      target={{ runId: detail.run.runId }}
+      onOpenThread={({ threadId, environmentId }) => {
+        panes = toggleWorkflowPaneTab(panes, {
+          thread: threadId,
+          ...(environmentId ? { env: environmentId } : {}),
+        });
+      }}
+    />,
+  );
+  await screen.getByText("Open agent thread").click();
+  expect(panes.pane).toEqual([{ thread: "first" }, { thread: "new", env: "peer" }]);
+  expect(navigate).not.toHaveBeenCalled();
+});
 
 const startedAt = "2026-01-01T00:00:00Z";
 const detail: WorkflowRunDetail = {
