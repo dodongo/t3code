@@ -27,7 +27,7 @@ import type {
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Metrics from "../../observability/Metrics.ts";
 import * as SecretPipe from "../../secrets/secretPipe.ts";
-import { secretIsLive, taskSecretPrefix } from "./secretOwner.ts";
+import { secretIsLive, taskSecretPrefix, taskDisplayPrefix } from "./secretOwner.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -374,7 +374,7 @@ export const makeSecretTools = Effect.fnUntraced(function* (
         const cardKey = yield* requestKey(undefined);
         if (!(yield* runIsLive)) return;
         const turnItemId = TurnItemId.make(
-          `${SECRET_DISPLAY_PREFIX}${owner ? "task:" : ""}${cardKey}`,
+          `${owner ? taskDisplayPrefix : SECRET_DISPLAY_PREFIX}${cardKey}`,
         );
         if (owner) yield* secretRequests.trackTaskCard(turnItemId, owner);
         const until = (yield* Clock.currentTimeMillis) + showMs;

@@ -901,6 +901,65 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("cancels orphaned task prompts on completed runs during startup", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const now = yield* DateTime.now;
+    const threadId = yield* createThread("orphaned-prompt");
+    const nodeId = NodeId.make("node:orphaned-prompt");
+    const runId = yield* createRun(threadId, "completed", { rootNodeId: nodeId });
+    for (const [ordinal, id] of [
+      "turn-item:secret-task:a",
+      "turn-item:secret-show:task:b",
+    ].entries()) {
+      yield* projections.apply({
+        id: EventId.make(`event:${id}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(id),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: ordinal + 1,
+          type: "secret_request",
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          label: "Test",
+          reason: "Test",
+          secretStatus: "pending",
+        },
+      });
+    }
+    const pending = projections
+      .getShellSnapshot()
+      .pipe(
+        Effect.map(
+          (snapshot) =>
+            snapshot.threads.find((thread) => thread.id === threadId)?.pendingRuntimeRequest?.id,
+        ),
+      );
+    assert.isDefined(yield* pending);
+    yield* recovery.reconcile("startup");
+    const items = (yield* projections.getThreadProjection(threadId)).turnItems;
+    assert.deepEqual(
+      items.map((item) => item.type === "secret_request" && item.secretStatus),
+      ["cancelled", "cancelled"],
+    );
+    assert.isUndefined(yield* pending);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect("includes shared sessions and provider-owned background rosters in recovery", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;

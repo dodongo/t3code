@@ -8,7 +8,6 @@ import {
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import {
-  SECRET_DISPLAY_PREFIX,
   SecretRequestError,
   type SecretRequestAnswerInput,
 } from "@t3tools/contracts/secretRequest";
@@ -25,7 +24,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { makeSecretRequestDelivery } from "../fork/live.ts";
-import { type SecretOwner, secretIsLive, taskSecretPrefix } from "../fork/mcp/secretOwner.ts";
+import { type SecretOwner, secretIsLive, isTaskSecretId } from "../fork/mcp/secretOwner.ts";
 import type { SecretRequestExtensions } from "../fork/secrets/SecretRequestDelivery.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
@@ -166,9 +165,11 @@ const make = Effect.gen(function* () {
     }
     const run = records.runs.find((candidate) => candidate.id === item.runId);
     const owner = taskCards.get(item.id);
-    const taskCard =
-      item.id.startsWith(taskSecretPrefix) || item.id.startsWith(SECRET_DISPLAY_PREFIX + "task:");
-    if (!run || (taskCard && !owner) || !secretIsLive(owner, run, yield* Clock.currentTimeMillis)) {
+    if (
+      !run ||
+      (isTaskSecretId(item.id) && !owner) ||
+      !secretIsLive(owner, run, yield* Clock.currentTimeMillis)
+    ) {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.

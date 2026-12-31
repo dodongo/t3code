@@ -433,54 +433,6 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         if (!body) return 400;
         const existing = active.get(body.taskId);
         const token = request.headers["x-t3-codemode-owner"];
-        if (body.status === "prepare") {
-          const shell = yield* projections.getThreadShell(caller.threadId);
-          if (
-            !shell?.activeRunId ||
-            shell.archivedAt !== null ||
-            shell.deletedAt !== null ||
-            !shell.activeProviderThreadId
-          )
-            return 409;
-          const records = yield* projections.getThreadRecords(
-            caller.threadId,
-            ["runs", "providerThreads"],
-            { runIds: [shell.activeRunId] },
-          );
-          const run = records.runs.find((r) => r.id === shell.activeRunId);
-          const provider = records.providerThreads.find(
-            (p) =>
-              p.id === shell.activeProviderThreadId &&
-              p.providerInstanceId === caller.providerInstanceId,
-          );
-          if (
-            !run?.rootNodeId ||
-            !["preparing", "starting", "running", "waiting"].includes(run.status) ||
-            run.providerInstanceId !== caller.providerInstanceId ||
-            !provider?.providerSessionId ||
-            run.providerThreadId !== provider.id
-          )
-            return 409;
-          const key = SecureRandom.uuidV4Unsafe();
-          const time = DateTime.toEpochMillis(yield* DateTime.now);
-          let count = 0;
-          for (const [k, entry] of owners) {
-            if (entry.expiresAt <= time) owners.delete(k);
-            else if (entry.caller.threadId === caller.threadId) count++;
-          }
-          if (count >= 64) return 429;
-          owners.set(key, {
-            namespace: SecureRandom.uuidV4Unsafe(),
-            id: body.taskId,
-            caller,
-            runId: run.id,
-            nodeId: run.rootNodeId,
-            provider: provider.id,
-            session: provider.providerSessionId,
-            expiresAt: time + body.timeoutMs,
-          });
-          return HttpServerResponse.empty({ status: 200, headers: { "x-t3-codemode-owner": key } });
-        }
         if (body.status === "release") {
           if (!token) return 403;
           const owner = resolveOwner(
@@ -495,7 +447,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           }
           return 204;
         }
-        if (body.status !== "running") {
+        if (body.status !== "running" && body.status !== "prepare") {
           if (
             !existing ||
             existing.caller.providerSessionId !== caller.providerSessionId ||
@@ -529,15 +481,46 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           !shell.activeProviderThreadId
         )
           return 409;
-        const { providerThreads } = yield* projections.getThreadRecords(caller.threadId, [
-          "providerThreads",
-        ]);
-        const provider = providerThreads.find(
+        const records = yield* projections.getThreadRecords(
+          caller.threadId,
+          ["runs", "providerThreads"],
+          { runIds: [shell.activeRunId] },
+        );
+        const provider = records.providerThreads.find(
           (p) =>
             p.id === shell.activeProviderThreadId &&
             p.providerInstanceId === caller.providerInstanceId,
         );
-        if (provider?.providerSessionId == null || active.has(body.taskId)) return 409;
+        if (!provider?.providerSessionId || active.has(body.taskId)) return 409;
+        if (body.status === "prepare") {
+          const run = records.runs.find((r) => r.id === shell.activeRunId);
+          if (
+            !run?.rootNodeId ||
+            !["preparing", "starting", "running", "waiting"].includes(run.status) ||
+            run.providerInstanceId !== caller.providerInstanceId ||
+            run.providerThreadId !== provider.id
+          )
+            return 409;
+          const key = SecureRandom.uuidV4Unsafe();
+          const time = DateTime.toEpochMillis(yield* DateTime.now);
+          let count = 0;
+          for (const [k, entry] of owners) {
+            if (entry.expiresAt <= time) owners.delete(k);
+            else if (entry.caller.threadId === caller.threadId) count++;
+          }
+          if (count >= 64) return 429;
+          owners.set(key, {
+            namespace: SecureRandom.uuidV4Unsafe(),
+            id: body.taskId,
+            caller,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            provider: provider.id,
+            session: provider.providerSessionId,
+            expiresAt: time + body.timeoutMs,
+          });
+          return HttpServerResponse.empty({ status: 200, headers: { "x-t3-codemode-owner": key } });
+        }
         const siblings = active
           .values()
           .filter((t) => t.caller.threadId === caller.threadId)

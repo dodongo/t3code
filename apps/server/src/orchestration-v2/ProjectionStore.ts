@@ -86,6 +86,7 @@ import {
   applyThreadPullRequestLinkUpdate,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
+import { isTaskSecretId, taskSecretPrefix, taskDisplayPrefix } from "../fork/mcp/secretOwner.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -2623,10 +2624,7 @@ const waitsOnUser = (
     linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
   (item.type === "secret_request" &&
     item.runId !== null &&
-    (liveRunIds.has(item.runId) ||
-      (completedRunIds.has(item.runId) &&
-        (item.id.startsWith("turn-item:secret-task:") ||
-          item.id.startsWith("turn-item:secret-show:task:")))));
+    (liveRunIds.has(item.runId) || (completedRunIds.has(item.runId) && isTaskSecretId(item.id))));
 
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
@@ -8229,6 +8227,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND type IN ('command_execution', 'dynamic_tool', 'subagent')
                   AND status IN ('pending', 'running', 'waiting')
                 UNION ALL
+                SELECT thread_id FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+                WHERE status IN ('pending', 'running', 'waiting') AND type = 'secret_request'
+                  AND (turn_item_id GLOB ${taskSecretPrefix + "*"} OR turn_item_id GLOB ${taskDisplayPrefix + "*"})
+                UNION ALL
                 SELECT thread_id FROM orchestration_v2_effect_outbox
                 WHERE status IN ('pending', 'running')
               `;
@@ -9395,6 +9398,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                   )
                   OR item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+                  OR (item.type = 'secret_request' AND (item.turn_item_id GLOB ${taskSecretPrefix + "*"} OR item.turn_item_id GLOB ${taskDisplayPrefix + "*"}))
                   OR (
                     item.type IN ('approval_request', 'user_input_request')
                     AND CASE WHEN json_valid(item.payload_json)
@@ -13719,7 +13723,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 CROSS JOIN orchestration_v2_projection_runs r
                 WHERE secret.thread_id = t.thread_id AND r.thread_id = t.thread_id AND r.run_id = secret.run_id
                   AND (r.status IN ('preparing', 'starting', 'running', 'waiting') OR
-                    (r.status = 'completed' AND (secret.turn_item_id GLOB 'turn-item:secret-task:*' OR secret.turn_item_id GLOB 'turn-item:secret-show:task:*')))
+                    (r.status = 'completed' AND (secret.turn_item_id GLOB ${taskSecretPrefix + "*"} OR secret.turn_item_id GLOB ${taskDisplayPrefix + "*"})))
                   AND secret.status IN ('pending', 'running', 'waiting')
                   AND secret.type = 'secret_request' AND secret.status = 'waiting'
                 ORDER BY secret.updated_at DESC, secret.turn_item_id DESC
