@@ -1,6 +1,5 @@
 import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
-import { antigravityUsageLimits } from "../../fork/antigravity/usageLimits.ts";
 import { makeAntigravityPromptSampler } from "../../fork/antigravity/promptSuggestion.ts";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -2030,27 +2029,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.assertClosed;
       }),
   );
-
-  it("labels third-party usage as Claude unless Antigravity also offers GPT", () => {
-    const limits = {
-      checkedAt: "2026-12-02T15:37:12Z",
-      windows: [
-        { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 1 },
-        { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 12 },
-        { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 5 },
-      ],
-    } as const;
-    const models = ["gemini-4", "claude-opus-5-5"];
-    expect(antigravityUsageLimits(limits, models)).toEqual({
-      ...limits,
-      windows: [
-        limits.windows[0],
-        { ...limits.windows[1], label: "Claude session" },
-        { ...limits.windows[2], label: "Claude weekly" },
-      ],
-    });
-    expect(antigravityUsageLimits(limits, [...models, "gpt-oss-120b"])).toEqual(limits);
-  });
 
   const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
     h: {

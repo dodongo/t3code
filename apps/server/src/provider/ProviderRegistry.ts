@@ -40,6 +40,7 @@ import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import { makeProviderPins, stackReleaseKey } from "../fork/providerPinCommand.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
@@ -659,17 +660,18 @@ export const layer = Layer.effect(
       ),
     );
     const initialManifest = yield* manifestService.current;
-    const classifyCompatibility = (
+    const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+    const classifyProvider = (
       provider: ServerProvider,
       manifest: ModelManifest.ModelManifestData,
     ) =>
       applyProviderCompatibility(
-        provider,
+        hooks?.antigravityUsageLimits?.(provider) ?? provider,
         manifest.compatibility,
         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
       );
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
-      bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
+      bootProviders.map((provider) => classifyProvider(provider, initialManifest)),
     );
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
@@ -810,7 +812,7 @@ export const layer = Layer.effect(
 
           const providers = orderProviderSnapshots(
             [...mergedProviders.values()].map((provider) =>
-              classifyCompatibility(pins.offer(provider, command), manifest),
+              classifyProvider(pins.offer(provider, command), manifest),
             ),
           );
           const changed = haveProvidersChanged(previousProviders, providers);
