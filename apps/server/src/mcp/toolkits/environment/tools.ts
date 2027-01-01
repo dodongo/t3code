@@ -25,17 +25,22 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
-import { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import {
+  HttpQuotaAccount,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-export const preferenceKeys = [
+const editablePreferenceKeys = [
   "environmentIcon",
+  "environmentName",
+  "defaultThreadEnvMode",
+  "newWorktreesStartFromOrigin",
+  "enableProviderUpdateChecks",
   "autoUpdateProviders",
   "continueThreadsAfterServerUpdate",
   "keepAwakeWhileAgentsWork",
-  "favorites",
-  "providerModelPreferences",
   "defaultModelSelection",
   "fallbackModelSelection",
   "responseStreamingMode",
@@ -84,13 +89,14 @@ export const preferenceKeys = [
   "usageModelAliases",
   "disabledSkills",
 ] as const;
+export const preferenceKeys = [
+  ...editablePreferenceKeys,
+  "favorites",
+  "providerModelPreferences",
+] as const;
 const PreferenceFields = {
   ...Struct.pick(ServerSettings.fields, preferenceKeys),
   lockedPreferences: Schema.Array(Schema.String),
-  environmentName: ServerSettings.fields.environmentName,
-  defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
-  newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
-  enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
   backgroundActivity: Schema.Struct({ profile: BackgroundActivityProfileSelection }),
   sourceControlWritingStyle: Schema.Struct({
     mode: Schema.String,
@@ -141,6 +147,15 @@ const UsageReadTool = Tool.make("t3_usage_read", {
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     readAt: Schema.String,
+    quotaSources: Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        checkedAt: Schema.String,
+        accounts: Schema.Array(
+          Schema.Struct({ label: Schema.String, windows: HttpQuotaAccount.fields.windows }),
+        ),
+      }),
+    ),
     pools: Schema.Array(
       Schema.Struct({
         driver: Schema.String,
@@ -195,11 +210,12 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     "Update server settings, not device preferences. Omit unchanged keys. Arrays replace. Requires a live full-access or default caller.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    ...Struct.pick(ServerSettingsPatch.fields, preferenceKeys),
-    environmentName: ServerSettingsPatch.fields.environmentName,
-    defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
-    newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
-    enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
+    ...Struct.pick(ServerSettingsPatch.fields, [
+      ...editablePreferenceKeys,
+      "setModelFavorites",
+      "setModelsHidden",
+      "setProviderModelOrder",
+    ]),
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
   }),

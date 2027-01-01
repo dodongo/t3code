@@ -1,3 +1,4 @@
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
-import { layerEmptyUsageSources } from "../../../../testkit/usageSources.ts";
+import { layerUsageSources } from "../../../../testkit/usageSources.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -47,6 +48,9 @@ it.effect("t3_usage_read returns pooled quotas without credential identifiers", 
       .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
     expect(result).toMatchObject({
       environmentId,
+      quotaSources: [
+        { label: "HTTP", accounts: [{ label: "team", windows: [{ usedPercent: 20 }] }] },
+      ],
       pools: [
         {
           driver: "codex",
@@ -68,6 +72,12 @@ it.effect("environment preferences round-trip server settings without exposing c
     const toolkit = yield* EnvironmentToolkit;
     const updated = (yield* toolkit
       .handle("t3_environment_preferences_update", {
+        setModelsHidden: [
+          { provider: ProviderInstanceId.make("codex"), model: "second", hidden: true },
+        ],
+        setModelFavorites: [
+          { provider: ProviderInstanceId.make("codex"), model: "first", favorite: true },
+        ],
         keepAwakeWhileAgentsWork: false,
         autoUpdateProviders: true,
         speechAcceleration: "auto",
@@ -79,6 +89,14 @@ it.effect("environment preferences round-trip server settings without exposing c
       autoUpdateProviders: true,
       storageCleanup: { logsAfterDays: 30 },
       branchNamePrefix: "preserved",
+      providerModelPreferences: {
+        codex: { hiddenModels: ["second"], modelOrder: ["second", "first"] },
+        claude: { hiddenModels: ["old"], modelOrder: ["old"] },
+      },
+      favorites: [
+        { provider: "claude", model: "kept" },
+        { provider: "codex", model: "first" },
+      ],
     });
     const read = EnvironmentHandlers.preferences(
       yield* (yield* Settings.ServerSettingsService).getSettings,
@@ -92,6 +110,14 @@ it.effect("environment preferences round-trip server settings without exposing c
       layerEnvironment({
         settings: {
           branchNamePrefix: "preserved",
+          providerModelPreferences: {
+            [ProviderInstanceId.make("codex")]: {
+              hiddenModels: [],
+              modelOrder: ["second", "first"],
+            },
+            [ProviderInstanceId.make("claude")]: { hiddenModels: ["old"], modelOrder: ["old"] },
+          },
+          favorites: [{ provider: ProviderInstanceId.make("claude"), model: "kept" }],
           cloudSpeechCredentials: {
             ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
             openai: "private-token",
@@ -236,7 +262,24 @@ const layerEnvironment = (
   return McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        layerEmptyUsageSources,
+        layerUsageSources([
+          {
+            kind: "http",
+            label: "HTTP",
+            id: UsageLimitSourceId.make("private-id"),
+            checkedAt: "1970-01-01T00:00:00.000Z",
+            endpoint: "https://private.example",
+            accounts: [],
+            quotaAccounts: [
+              {
+                id: "private-account",
+                label: "team",
+                windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 20 }],
+              },
+            ],
+          },
+        ]),
+
         layerSignIn,
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId,

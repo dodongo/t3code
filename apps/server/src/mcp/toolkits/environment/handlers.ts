@@ -24,6 +24,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
 import * as Clock from "effect/Clock";
 import {
+  collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -43,31 +44,15 @@ export function preferences(
   settings: ServerSettings,
   policy?: Settings.ServerSettingsService["Service"]["managedPolicy"],
 ) {
-  const {
-    environmentName,
-    defaultThreadEnvMode,
-    newWorktreesStartFromOrigin,
-    enableProviderUpdateChecks,
-    backgroundActivity,
-    sourceControlWritingStyle,
-  } = settings;
+  const { backgroundActivity, sourceControlWritingStyle } = settings;
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
-  const selected = Struct.pick(settings, preferenceKeys);
   return {
-    ...selected,
+    ...Struct.pick(settings, preferenceKeys),
     lockedPreferences: [
       ...preferenceKeys,
-      "environmentName",
-      "defaultThreadEnvMode",
-      "newWorktreesStartFromOrigin",
-      "enableProviderUpdateChecks",
       "backgroundActivity",
       "sourceControlWritingStyle",
     ].filter((key) => isManagedSettingPath(policy, key)),
-    environmentName,
-    defaultThreadEnvMode,
-    newWorktreesStartFromOrigin,
-    enableProviderUpdateChecks,
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
@@ -339,17 +324,23 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
       const usageLimitSources = yield* (yield* UsageLimitSources.UsageLimitSources).current;
       const now = yield* Clock.currentTimeMillis;
-      const accounts = collectLimitAccounts(
-        new Map([
-          [
-            environmentId,
-            { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
-          ],
-        ]),
-      );
+      const presentations = new Map([
+        [
+          environmentId,
+          { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
+        ],
+      ]);
+      const accounts = collectLimitAccounts(presentations);
       return {
         environmentId,
         readAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+        quotaSources: collectHttpQuotaSources(presentations).map(
+          ({ label, checkedAt, quotaAccounts }) => ({
+            label,
+            checkedAt,
+            accounts: (quotaAccounts ?? []).map(({ label, windows }) => ({ label, windows })),
+          }),
+        ),
         pools: collectLimitPools(accounts, now).map((pool) => ({
           driver: pool.driver,
           accounts: pool.accounts.map(({ displayName, namedBy, limits }) => ({
