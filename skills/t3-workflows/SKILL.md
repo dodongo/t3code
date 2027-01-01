@@ -152,6 +152,12 @@ Call these directly in the workflow body with `yield*`. Every named primitive st
 - **Concurrency:** Run steps or agents in parallel with `Effect.all([agent("a", …), agent("b", …)], { concurrency: 2 })`.
 - **Strict options:** Every call refuses an option it does not take, naming the ones it does, since workflow files are not type-checked. So does `every` under a minute and a `daily` time it cannot read.
 
+### Visible timers and retries
+
+Use `const poll = T3.waitStep({ id: "poll", duration: "2 minutes", to: "read" })` for a timer with its own graph node. Use `const retry = T3.retryWithBackoff({ id: "retry", target: "read", retries: 2, initialDelay: "5 seconds" })` for idempotent reads when each delay should survive restarts and appear in the graph. `multiplier` defaults to 2, so these retries wait 5s and 10s. Use `step`'s `retry` option for retries inside one step.
+
+Create both components before calling `workflow`. Put `poll.node` and `retry.node` in `graph.nodes`. The `read` node matches `step: "read-*"` and links to `retry` and `poll`. In the body, `yield* retry.run(key, Schema.Json, readEffect)` returns the same outcomes as `step.try`. After exhaustion or an idle read, `yield* poll.run(key)` waits before the next read. Use a distinct, replay-stable string key per loop iteration.
+
 ## Agents (`agent` and `agent.try`)
 
 | Option            | Applies to | Meaning                                                                                                                                             |

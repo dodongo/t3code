@@ -1232,6 +1232,57 @@ realTest(it.effect)("publishes optional workflow graphs, including loops", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("backoff and wait components reuse step.try and sleep history", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const options = { version: 3, payload: Schema.Struct({}) };
+    const prior = workflow("watch", options, () =>
+      Effect.gen(function* () {
+        yield* step.try("read-0", { returns: Schema.String }, Effect.succeed("ok"));
+        yield* step.try("read-1", { returns: Schema.String }, Effect.fail("offline"));
+        yield* sleep("poll-1", "2 minutes");
+      }),
+    );
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const { runId } = yield* service.start("watch", {}, { idempotencyKey: "upgrade" });
+        yield* service.waitFor(runId, status("waiting", "paused", "completed"));
+        return runId;
+      }),
+      [prior],
+    );
+    const retry = retryWithBackoff({
+      id: "retry",
+      target: "read",
+      retries: 2,
+      initialDelay: "5 seconds",
+    });
+    const poll = waitStep({ id: "wait", prefix: "poll", duration: "2 minutes", to: "read" });
+    const current = workflow("watch", options, () =>
+      Effect.gen(function* () {
+        const first = yield* retry.run("0", Schema.String, Effect.succeed("repeated"));
+        const second = yield* retry.run("1", Schema.String, Effect.succeed("repeated"));
+        yield* poll.run("1");
+        return [first, second];
+      }),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const done = yield* service.waitFor(runId, status("completed", "paused"));
+        expect(done.result).toEqual([
+          { outcome: "done", value: "ok" },
+          { outcome: "failed", reason: "offline" },
+        ]);
+        const { steps } = yield* service.get(runId);
+        expect(steps.map(({ name }) => name)).toEqual(["read-0", "read-1", "poll-1"]);
+      }),
+      [current],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("backoff survives replay and only waits between failed attempts", () =>
   Effect.gen(function* () {
     const retry = retryWithBackoff({
