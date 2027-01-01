@@ -1,3 +1,4 @@
+import * as Struct from "effect/Struct";
 import * as DateTime from "effect/DateTime";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
@@ -31,14 +32,17 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
-import { EnvironmentToolkit } from "./tools.ts";
+import { EnvironmentToolkit, preferenceKeys } from "./tools.ts";
 
 function cutInstructions(text: string, limit: number) {
   const kept = graphemePrefixByCodePoints(text, limit);
   return { text: kept, truncated: kept.length < text.length };
 }
 
-export function preferences(settings: ServerSettings) {
+export function preferences(
+  settings: ServerSettings,
+  policy?: Settings.ServerSettingsService["Service"]["managedPolicy"],
+) {
   const {
     environmentName,
     defaultThreadEnvMode,
@@ -48,7 +52,18 @@ export function preferences(settings: ServerSettings) {
     sourceControlWritingStyle,
   } = settings;
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
+  const selected = Struct.pick(settings, preferenceKeys);
   return {
+    ...selected,
+    lockedPreferences: [
+      ...preferenceKeys,
+      "environmentName",
+      "defaultThreadEnvMode",
+      "newWorktreesStartFromOrigin",
+      "enableProviderUpdateChecks",
+      "backgroundActivity",
+      "sourceControlWritingStyle",
+    ].filter((key) => isManagedSettingPath(policy, key)),
     environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
@@ -380,7 +395,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
-        preferences: preferences(current),
+        preferences: preferences(current, settings.managedPolicy),
         machine: yield* machine,
       };
     }),
@@ -393,8 +408,11 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
         const { settings } = yield* access;
+        if (Object.keys(patch).length === 0)
+          return yield* invalid("Specify at least one supported preference.");
         return preferences(
           yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
+          settings.managedPolicy,
         );
       });
       return yield* scope.thread === undefined

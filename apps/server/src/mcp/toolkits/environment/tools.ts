@@ -1,3 +1,4 @@
+import * as Struct from "effect/Struct";
 import { McpServerName } from "@t3tools/contracts/agentTools";
 import { ProjectId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
@@ -28,7 +29,64 @@ import { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimit
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+export const preferenceKeys = [
+  "environmentIcon",
+  "autoUpdateProviders",
+  "continueThreadsAfterServerUpdate",
+  "keepAwakeWhileAgentsWork",
+  "favorites",
+  "providerModelPreferences",
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "responseStreamingMode",
+  "agentFeedback",
+  "worktreeCleanup",
+  "storageCleanup",
+  "worktreesDirectory",
+  "fastWorktreeCheckout",
+  "worktreeSubmodules",
+  "addProjectBaseDirectory",
+  "ghqCloneLayout",
+  "defaultAutoPull",
+  "speechModelId",
+  "speechAcceleration",
+  "speechModelUnloadTimeout",
+  "speechProjectCustomWords",
+  "speechPostProcessingModelSelection",
+  "sidebarAutoSettleAfterDays",
+  "sidebarAutoSettleKeepPullRequests",
+  "sidebarAutoSettleOnMerge",
+  "idleCompaction",
+  "autoResumeLimitedThreads",
+  "snoozeLimitedThreads",
+  "snoozePresets",
+  "hiddenThreadTags",
+  "hideTaggedThreads",
+  "threadGroupsEnabled",
+  "workflowsEnabled",
+  "workflowSkippedRunsKept",
+  "promptSuggestionsEnabled",
+  "backgroundCompactionEnabled",
+  "deleteOldToolCalls",
+  "textGenerationModelSelection",
+  "threadTitleInstructions",
+  "branchNamingMode",
+  "branchNamePrefix",
+  "branchNameInstructions",
+  "removeAgentCreditsOnMerge",
+  "sourceControlWriterModelSelection",
+  "reviewGuidesEnabled",
+  "reviewGuideModelSelection",
+  "reviewGuideInstructions",
+  "pullRequestMergeMethod",
+  "usageHistoryRetentionDays",
+  "usagePriceOverrides",
+  "usageModelAliases",
+  "disabledSkills",
+] as const;
 const PreferenceFields = {
+  ...Struct.pick(ServerSettings.fields, preferenceKeys),
+  lockedPreferences: Schema.Array(Schema.String),
   environmentName: ServerSettings.fields.environmentName,
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
@@ -117,7 +175,7 @@ const UsageReadTool = Tool.make("t3_usage_read", {
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
+    "Read server settings, managed locks, identity and machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
@@ -134,9 +192,10 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears.",
+    "Update server settings, not device preferences. Omit unchanged keys. Arrays replace. Requires a live full-access or default caller.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    ...Struct.pick(ServerSettingsPatch.fields, preferenceKeys),
     environmentName: ServerSettingsPatch.fields.environmentName,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
     newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,

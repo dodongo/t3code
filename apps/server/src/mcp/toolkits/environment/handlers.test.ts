@@ -63,6 +63,44 @@ it.effect("t3_usage_read returns pooled quotas without credential identifiers", 
     expect(JSON.stringify(result)).not.toContain("private");
   }).pipe(Effect.provide(layerEnvironment())),
 );
+it.effect("environment preferences round-trip server settings without exposing credentials", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const updated = (yield* toolkit
+      .handle("t3_environment_preferences_update", {
+        keepAwakeWhileAgentsWork: false,
+        autoUpdateProviders: true,
+        speechAcceleration: "auto",
+        storageCleanup: { logsAfterDays: 30 },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(updated).toMatchObject({
+      keepAwakeWhileAgentsWork: false,
+      autoUpdateProviders: true,
+      storageCleanup: { logsAfterDays: 30 },
+      branchNamePrefix: "preserved",
+    });
+    const read = EnvironmentHandlers.preferences(
+      yield* (yield* Settings.ServerSettingsService).getSettings,
+    );
+    expect(read).toEqual(updated);
+    expect(JSON.stringify(read)).not.toContain("private-token");
+    expect(updated).not.toHaveProperty("cloudSpeechCredentials");
+    expect(updated).not.toHaveProperty("requireConnectDeviceApproval");
+  }).pipe(
+    Effect.provide(
+      layerEnvironment({
+        settings: {
+          branchNamePrefix: "preserved",
+          cloudSpeechCredentials: {
+            ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+            openai: "private-token",
+          },
+        },
+      }),
+    ),
+  ),
+);
 const seedState = Layer.effectDiscard(
   Effect.gen(function* () {
     const projectStore = yield* ProjectStore.ProjectStoreV2;
