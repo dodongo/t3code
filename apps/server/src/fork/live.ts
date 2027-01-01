@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { makeRelaySnooze } from "./relaySnooze.ts";
 import { makeAutomationSnooze } from "./automationSnooze.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as workflowComponents from "./workflowComponents.ts";
 import { makePromptWorkflows } from "./promptWorkflows.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as BitbucketServerPullRequests from "./vcs/BitbucketServerPullRequests.ts";
@@ -69,6 +70,7 @@ const makeLayer = (
         codemodeTasks,
         relaySnooze: makeRelaySnooze,
         ...(automationSnooze && { automationSnooze }),
+        workflowComponents,
         promptWorkflows: yield* Effect.cached(makePromptWorkflows),
         openExternalMcpTools,
         browserPreview,

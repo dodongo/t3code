@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
+import { retryWithBackoff, waitStep } from "../fork/workflowComponents.ts";
 import { realTest } from "../../testkit/realTest.ts";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
@@ -1230,6 +1231,93 @@ realTest(it.effect)("publishes optional workflow graphs, including loops", () =>
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("backoff survives replay and only waits between failed attempts", () =>
+  Effect.gen(function* () {
+    const retry = retryWithBackoff({
+      id: "delay",
+      target: "fetch",
+      retries: 2,
+      initialDelay: "5 seconds",
+      multiplier: 3,
+    });
+    const poll = waitStep({ id: "wait", prefix: "poll", to: "fetch", duration: "2 minutes" });
+    const { boot } = yield* harness();
+    let calls = 0;
+    const watch = workflow(
+      "watch",
+      {
+        version: 1,
+        payload: Schema.Struct({}),
+        graph: {
+          nodes: [
+            {
+              id: "fetch",
+              label: "Fetch",
+              step: "fetch-*",
+              next: [{ to: "delay" }, { to: "wait" }],
+            },
+            retry.node,
+            poll.node,
+          ],
+        },
+      },
+      () =>
+        Effect.gen(function* () {
+          const fetch = Effect.suspend(() =>
+            ++calls === 5 ? Effect.succeed("ok") : Effect.fail("offline"),
+          );
+          const initial = yield* retry.run("0", Schema.String, fetch);
+          if (initial.outcome === "failed") yield* poll.run("0");
+          return yield* retry.run("1", Schema.String, fetch);
+        }),
+    );
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const { runId } = yield* service.start("watch", {}, { idempotencyKey: "restart" });
+        yield* service.waitFor(runId, status("waiting", "paused", "completed"));
+        const { steps } = yield* service.get(runId);
+        expect(steps.at(-1)).toMatchObject({ name: "delay-0/1", status: "running", kind: "sleep" });
+        return runId;
+      }),
+      [watch],
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const done = yield* service.waitFor(runId, status("completed", "paused"));
+        expect(done.result).toEqual({ outcome: "done", value: "ok" });
+        const { steps } = yield* service.get(runId);
+        expect(steps.map(({ name }) => name)).toEqual([
+          "fetch-0",
+          "delay-0/1",
+          "fetch-0/1",
+          "delay-0/2",
+          "fetch-0/2",
+          "poll-0",
+          "fetch-1",
+          "delay-1/1",
+          "fetch-1/1",
+        ]);
+        expect(steps[0]?.result).toEqual({ outcome: "retry", reason: "offline", delayMs: 5000 });
+        expect(steps[2]?.result).toEqual({ outcome: "retry", reason: "offline", delayMs: 15000 });
+        expect(steps[4]?.result).toEqual({ outcome: "failed", reason: "offline" });
+        expect(calls).toBe(5);
+      }),
+      [watch],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("validates backoff and wait component settings before starting", () => {
+  const policy = { id: "delay", target: "read", retries: 2, initialDelay: "5 seconds" } as const;
+  expect(retryWithBackoff(policy).node.label).toBe("Retry with backoff · 5s, 10s");
+  expect(() => retryWithBackoff({ ...policy, retries: 1.5 })).toThrow(/retries/);
+  expect(() => retryWithBackoff({ ...policy, multiplier: Infinity })).toThrow(/multiplier/);
+  expect(() => retryWithBackoff({ ...policy, initialDelay: 0 })).toThrow(/initialDelay/);
+  expect(() => waitStep({ id: "wait", to: "read", duration: Infinity })).toThrow(/duration/);
+});
 
 it("keeps agent markers and rejects invalid graph metadata at definition time", () => {
   const node = { id: "a", label: "A" };

@@ -65,6 +65,7 @@ interface ForkHooksShape {
   readonly automationSnooze?: Effect.Success<
     typeof import("./automationSnooze.ts").makeAutomationSnooze
   >;
+  readonly workflowComponents?: typeof import("./workflowComponents.ts");
   readonly promptWorkflows?: typeof import("./promptWorkflows.ts").makePromptWorkflows;
   readonly allowMcpTool?: (name: string) => boolean;
   readonly browserPreview?: typeof import("./browserPreview.ts").browserPreview;

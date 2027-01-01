@@ -166,7 +166,11 @@ const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 };
 
-const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyArray<unknown>> => {
+const evaluate = async (
+  url: string,
+  evaluation: Evaluation,
+  components: ForkHooks["Service"]["workflowComponents"],
+): Promise<ReadonlyArray<unknown>> => {
   const api = await import("./api.ts");
   const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...t3 } = api;
   const workflow = ((...input: Parameters<typeof api.workflow>) => {
@@ -181,7 +185,7 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     return definition;
   }) as typeof api.workflow;
   Object.assign(globalThis, {
-    T3: { ...t3, workflow },
+    T3: { ...t3, ...components, workflow },
     Effect: effect,
     Schema: schema,
     Option: option,
@@ -233,6 +237,9 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   deadlineMs = LOAD_DEADLINE_MS,
 ) {
   const path = yield* Path.Path;
+  const components = Option.getOrUndefined(
+    yield* Effect.serviceOption(ForkHooks),
+  )?.workflowComponents;
   const file = path.resolve(module);
   const url = NodeURL.pathToFileURL(file).href + (load === 0 ? "" : `?${load}`);
   const definitions = yield* Effect.tryPromise({
@@ -241,7 +248,7 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
       forget(file);
       reloadImports();
       importsOf.set(`?${load}`, imports);
-      return within(evaluate(url, evaluation), deadlineMs).finally(() => {
+      return within(evaluate(url, evaluation, components), deadlineMs).finally(() => {
         evaluation.open = false;
         importsOf.delete(`?${load}`);
         forget(file);
