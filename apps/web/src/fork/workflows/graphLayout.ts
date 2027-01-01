@@ -22,8 +22,8 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     rows.push(row);
   }
   const rowOf = new Map(rows.flatMap((row, r) => row.map((index) => [index, r] as const)));
-  const left = new Map<number, number>();
-  const right = new Map<number, number>();
+  let left = 0;
+  let right = 0;
   const links = nodes.flatMap((node, from) => {
     const destinations = new Map<number, string[]>();
     for (const { to, label } of node.paths) {
@@ -33,62 +33,101 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     }
     return [...destinations].map(([to, labels]) => {
       const delta = rowOf.get(to)! - rowOf.get(from)!;
-      const lanes = delta > 0 ? right : left;
-      if (Math.abs(delta) >= 2 && !lanes.has(to)) lanes.set(to, lanes.size);
+      const lane = delta > 1 ? right++ : delta < -1 ? left++ : undefined;
       const route: "unused" | "taken" = node.paths.some(
         (path) => path.to === to && path.passes.length,
       )
         ? "taken"
         : "unused";
       const both = nodes[to]!.paths.some((path) => path.to === from);
-      return { from, to, delta, route, both, label: labels.join(" / ") };
+      return { from, to, delta, lane, route, both, label: labels.join(" / ") };
     });
   });
-  const pad = Math.max(wide ? 24 : 6, Math.min(width * 0.13, 6 * Math.max(left.size, right.size)));
+  const pad = Math.max(wide ? 24 : 6, Math.min(width * 0.13, 6 * Math.max(left, right)));
   const card = Math.max(1, Math.min(240, (width - 2 * pad - gap) / 2));
   const labelWidth = Math.min(100, card);
   const boxes = new Map<number, { x: number; y: number }>();
-  const tracks = rows.map(() => [] as number[][]);
-  const loops = new Set(
-    links.filter(({ from, to }) => from === to).map(({ from }) => rowOf.get(from)!),
-  );
+  const tracks = rows.map(() => [] as { min: number; max: number }[][]);
+  function reserve(row: number, min: number, max: number) {
+    const bands = tracks[row]!;
+    let band = bands.findIndex((spans) =>
+      spans.every((span) => span.max + 6 <= min || max + 6 <= span.min),
+    );
+    if (band < 0) band = bands.push([]) - 1;
+    bands[band]!.push({ min, max });
+    return band;
+  }
+  const loops = new Set<number>();
+  const loopRadius = 22;
   rows.forEach((row) => {
     const offset = (width - card * row.length - gap * (row.length - 1)) / 2;
     row.forEach((index, col) => boxes.set(index, { x: offset + col * (card + gap), y: 0 }));
   });
-  const vertical = links.map(({ from, to, delta, both }) => {
+  const ports = rows.map(() => [] as number[]);
+  for (const { from, to } of links) {
+    if (from !== to) continue;
+    const center = boxes.get(from)!.x + card / 2;
+    const row = rowOf.get(from)!;
+    loops.add(row);
+    ports[row - 1]?.push(center - loopRadius, center + loopRadius);
+  }
+  function port(row: number, origin: number, fraction: number) {
+    const used = ports[row]!;
+    const preferred = origin + fraction * card;
+    const inset = Math.min(8, card * 0.08);
+    const spacing = Math.min(12, card * 0.1, (card - 2 * inset) / (2 * used.length + 1));
+    let x = preferred;
+    let distance = Infinity;
+    let min = origin + inset;
+    used.sort((a, b) => a - b);
+    for (const next of [...used, Infinity]) {
+      const max = Math.min(origin + card - inset, next - spacing);
+      if (min <= max) {
+        const candidate = Math.max(min, Math.min(max, preferred));
+        if (Math.abs(candidate - preferred) < distance) {
+          x = candidate;
+          distance = Math.abs(candidate - preferred);
+        }
+      }
+      min = Math.max(min, next + spacing);
+    }
+    used.push(x);
+    return x;
+  }
+  const vertical = links.map(({ from, to, delta, both, lane }) => {
     if (!delta) return;
     const a = boxes.get(from)!.x;
     const b = boxes.get(to)!.x;
     const down = delta > 0;
-    const long = Math.abs(delta) > 1;
+    const long = lane !== undefined;
     const direction = long ? Math.sign(delta) : Math.sign(b - a);
-    const center = Math.sign(width / 2 - a - card / 2);
-    const straight = 0.5 - center * 0.09 + (both ? Math.sign(delta) * 0.2 : 0);
-    const start = a + card * (direction ? 0.5 + direction * 0.4 : straight);
-    const end =
-      b +
-      card *
-        (long
-          ? 0.5 + direction * 0.4
-          : direction
-            ? 0.5 - direction * (down || both ? 0.23 : 0.4)
-            : straight);
-    const lanes = down ? right : left;
-    const lane = long ? (pad * (lanes.get(to)! + 0.5)) / lanes.size : 0;
-    const side = down ? width - lane : lane;
+    const above = rowOf.get(from)! - (down ? 0 : 1);
+    const approach = rowOf.get(to)! - (down ? 1 : 0);
+    const column = Math.sign(a - (width - card) / 2);
+    const straight = 0.5 + column * 0.18 + (both ? Math.sign(delta) * 0.16 : 0);
+    const position = long ? (lane + 0.5) / (down ? right : left) : 0;
+    const side = down ? width - pad * position : pad * position;
+    const start = port(above, a, direction ? 0.5 + direction * (long ? 0.41 : 0.3) : straight);
+    const end = !direction
+      ? start
+      : port(approach, b, 0.5 + direction * (long ? 0.41 : down || both ? -0.19 : -0.3));
     const maxWidth = direction ? labelWidth : Math.min(labelWidth, Math.max(56, card * 0.48));
     const middle = long ? (start + side) / 2 : direction ? (a + b + card) / 2 : start;
-    const x = Math.max(pad + maxWidth / 2, Math.min(width - pad - maxWidth / 2, middle));
-    const above = rowOf.get(from)! - (down ? 0 : 1);
-    const bands = tracks[above]!;
-    let band = bands.findIndex((centers) =>
-      centers.every((center) => Math.abs(center - x) >= labelWidth + 6),
-    );
-    if (band < 0) band = bands.push([]) - 1;
-    bands[band]!.push(x);
-    return { start, end, x, band, above, side, down, long, maxWidth };
+    const inset = (direction ? pad : 0) + maxWidth / 2;
+    const x = Math.max(inset, Math.min(width - inset, middle));
+    return { start, end, x, above, approach, side, down, long, maxWidth, band: 0, arrival: 0 };
   });
+  const routes = vertical.filter((v) => v !== undefined);
+  routes.sort((a, b) => Number(b.long && b.down) - Number(a.long && a.down));
+  for (const v of routes) {
+    const bend = v.long ? v.side : v.end;
+    v.band = reserve(
+      v.above,
+      Math.min(v.start, bend, v.x - v.maxWidth / 2),
+      Math.max(v.start, bend, v.x + v.maxWidth / 2),
+    );
+    if (v.long) v.arrival = reserve(v.approach, Math.min(v.side, v.end), Math.max(v.side, v.end));
+  }
   let canvasHeight = 0;
   const stride = wide ? 30 : 40;
   rows.forEach((row, r) => {
@@ -96,6 +135,8 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     for (const index of row) boxes.get(index)!.y = canvasHeight;
     canvasHeight += height + (r === rows.length - 1 ? 8 : 24 + stride * tracks[r]!.length);
   });
+  const trackY = (row: number, band: number) =>
+    boxes.get(rows[row]![0]!)!.y + height + 16 + stride * (band + 0.5);
   const paths = links.map(({ from, to, route, label, both }, index) => {
     const a = boxes.get(from)!;
     const b = boxes.get(to)!;
@@ -107,7 +148,7 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     if (from === to) {
       x = a.x + card / 2;
       y = a.y - 32;
-      d = `M${x - 22} ${a.y}v-32h44v32`;
+      d = `M${x - loopRadius} ${a.y}v-32h${loopRadius * 2}v32`;
     } else if (!v) {
       const sign = Math.sign(b.x - a.x);
       x = (a.x + b.x + card) / 2;
@@ -117,10 +158,10 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     } else {
       x = v.x;
       maxWidth = v.maxWidth;
-      y = boxes.get(rows[v.above]![0]!)!.y + height + 16 + stride * (v.band + 0.5);
+      y = trackY(v.above, v.band);
       const start = a.y + (v.down ? height : 0);
       const end = b.y + (v.down ? 0 : height);
-      const bend = v.long ? `H${v.side}V${end + (v.down ? -1 : 1) * 12}` : "";
+      const bend = v.long ? `H${v.side}V${trackY(v.approach, v.arrival)}` : "";
       d = `M${v.start} ${start}V${y}${bend}H${v.end}V${end}`;
     }
     return { from, to, route, d, x, y, maxWidth, label };
