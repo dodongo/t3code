@@ -298,6 +298,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                   options: profile.options ?? {},
                   checkout: profile.checkout,
                   deniedSkillCount: profile.deniedSkills.length,
+                  deniedSkills: profile.deniedSkills,
                   ...(profile.fallbacks === undefined ? {} : { fallbacks: profile.fallbacks }),
                   ...result,
                 };

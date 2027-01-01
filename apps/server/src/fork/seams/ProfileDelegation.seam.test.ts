@@ -354,7 +354,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           ],
         );
         assert.equal(capabilities.profiles?.[1]?.deniedSkillCount, 1);
-        assert.notInclude(JSON.stringify(capabilities), "private:skill");
+        assert.deepEqual(capabilities.profiles?.[1]?.deniedSkills, ["private:skill"]);
         assert.isTrue(capabilities.providers.every((provider) => provider.models.length === 0));
         const selectedProfile = yield* service.capabilities(caller, { profile: "worker" });
         assert.deepEqual(
@@ -706,6 +706,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             options: {},
             checkout: "shared",
             deniedSkillCount: 0,
+            deniedSkills: [],
             canRunChildTask: false,
           });
           assert.lengthOf(constraints, 1);
