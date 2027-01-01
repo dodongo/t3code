@@ -27,6 +27,7 @@ import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
+  claim,
   type InRun,
   invoke,
   skip,
@@ -1279,6 +1280,47 @@ it.effect("backoff and wait components reuse step.try and sleep history", () =>
         expect(steps.map(({ name }) => name)).toEqual(["read-0", "read-1", "poll-1"]);
       }),
       [current],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("keeps advancing polling checkpoints after a month of checks", () =>
+  Effect.gen(function* () {
+    const poll = waitStep<number>({ id: "wait", to: "fetch", duration: 120000 });
+    const { boot } = yield* harness();
+    let scans = 0;
+    const watch = workflow("watch", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.gen(function* () {
+        const start = (yield* poll.resume) ?? 0;
+        if (start === 0) {
+          scans++;
+          for (let i = 0; i < 22000; i++) {
+            yield* claim(`fetch-${i}`);
+            yield* claim(`title/${i}`);
+            if (i !== 111) yield* claim(`wait-${i}`);
+          }
+          yield* claim("fetch-111/1");
+          yield* poll.run("22000", 22001);
+        }
+        yield* poll.run("22001", 22002);
+        yield* claim("wait-111");
+        yield* claim("fetch-011");
+        yield* claim("fetch-111/2");
+        return yield* Effect.forEach(
+          ["fetch-0", "title/21999", "wait-22000", "fetch-111/1"],
+          (name) => Effect.map(Effect.exit(claim(name)), Exit.isFailure),
+        );
+      }),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const { runId } = yield* service.start("watch", {}, { idempotencyKey: "long" });
+        const done = yield* service.waitFor(runId, status("completed", "paused"));
+        expect(done.result).toEqual([true, true, true, true]);
+        expect(scans).toBe(2);
+      }),
+      [watch],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -6,7 +6,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as HashSet from "effect/HashSet";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -77,7 +77,7 @@ export class RunContext extends Context.Service<
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
     /** Names used so far in this pass over the body: two steps with one name would share a result. */
-    names: HashSet.HashSet<string>;
+    names: HashMap.HashMap<string, bigint>;
     nextTitle: number;
     /** What the code of the step `name` may use. */
     readonly forStep: (name: string) => Context.Context<InStep>;
@@ -100,6 +100,14 @@ export type InRun =
   | WorkflowEngine.WorkflowEngine
   | WorkflowEngine.WorkflowInstance;
 
+function nameSlot(names: HashMap.HashMap<string, bigint>, name: string) {
+  const match = /(\d{3})(\/\d+)?$/.exec(name);
+  const key = match ? `block:${name.slice(0, match.index)}#${match[2] ?? ""}` : `name:${name}`;
+  const bit = 1n << BigInt(match?.[1] ?? 0);
+  const bits = Option.getOrUndefined(HashMap.get(names, key)) ?? 0n;
+  return { key, bit, bits, claimed: (bits & bit) !== 0n };
+}
+
 /** Takes `name` for one step of the run. Step results and the step list are both kept by name. */
 export const claim = (name: string, internal = false) =>
   Effect.flatMap(RunContext, (run) => {
@@ -119,14 +127,15 @@ export const claim = (name: string, internal = false) =>
         ),
       );
     }
-    if (HashSet.has(run.names, name)) {
+    const { key, bit, bits, claimed } = nameSlot(run.names, name);
+    if (claimed) {
       return Effect.die(
         new Error(
           `Two steps in workflow ${run.workflow} are named "${name}". Names are unique in a run.`,
         ),
       );
     }
-    run.names = HashSet.add(run.names, name);
+    run.names = HashMap.set(run.names, key, bits | bit);
     return Effect.succeed(run);
   });
 
@@ -780,7 +789,7 @@ export const within = <A, E, R>(
     // Numbered by how many came before in the body, which a replay walks the same way.
     let n = 1;
     const named = (index: number) => `${PLACE_PREFIX}${pool}${index === 1 ? "" : `#${index}`}`;
-    while (HashSet.has(current.names, named(n))) n++;
+    while (nameSlot(current.names, named(n)).claimed) n++;
     return holding(named(n), pool, options.limit, body);
   });
 };
@@ -809,7 +818,7 @@ export const title = (
   return Effect.flatMap(RunContext, (current) => {
     // Numbered by how many came before in the body, which a replay walks the same way.
     let n = current.nextTitle;
-    while (HashSet.has(current.names, `title/${n}`)) n++;
+    while (nameSlot(current.names, `title/${n}`).claimed) n++;
     current.nextTitle = n + 1;
     const name = `title/${n}`;
     return Effect.flatMap(claim(name), (run) =>
@@ -839,7 +848,7 @@ export const tags = (
   return Effect.flatMap(RunContext, (current) => {
     // Numbered by how many came before in the body, which a replay walks the same way.
     let n = 0;
-    while (HashSet.has(current.names, `tags/${n}`)) n++;
+    while (nameSlot(current.names, `tags/${n}`).claimed) n++;
     const name = `tags/${n}`;
     return Effect.flatMap(claim(name), (run) =>
       Activity.make({ name, execute: run.store.runTags(run.runId, kept) }),
@@ -863,7 +872,7 @@ export const subject = (
   return Effect.flatMap(RunContext, (current) => {
     // Numbered by how many came before in the body, which a replay walks the same way.
     let n = 0;
-    while (HashSet.has(current.names, `subject/${n}`)) n++;
+    while (nameSlot(current.names, `subject/${n}`).claimed) n++;
     const name = `subject/${n}`;
     return Effect.flatMap(claim(name), (run) =>
       Activity.make({ name, execute: subjectSet(run.store, run.runId, reference) }),
@@ -1207,7 +1216,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             runId,
             workflow: definition.name,
             store,
-            names: HashSet.empty<string>(),
+            names: HashMap.empty<string, bigint>(),
             nextTitle: 0,
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
             inFlight: link.inFlight,

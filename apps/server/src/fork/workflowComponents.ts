@@ -1,7 +1,8 @@
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as HashSet from "effect/HashSet";
+import * as HashMap from "effect/HashMap";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { checkOptions, durationOf } from "../workflows/options.ts";
 import type { InStep } from "../workflows/stepServices.ts";
@@ -48,7 +49,12 @@ export function waitStep<A extends Schema.Json = never>(options: {
     resume: Effect.map(RunContext, (run) => {
       const saved = checkpoints.get(run.store)?.get(run.runId);
       if (saved === undefined) return undefined;
-      run.names = HashSet.union(saved.names, run.names);
+      let names = saved.names;
+      for (const [key, bits] of run.names) {
+        const prior = Option.getOrUndefined(HashMap.get(names, key)) ?? 0n;
+        names = HashMap.set(names, key, prior | bits);
+      }
+      run.names = names;
       run.nextTitle = saved.nextTitle;
       return JSON.parse(saved.state) as A;
     }),
@@ -58,7 +64,7 @@ export function waitStep<A extends Schema.Json = never>(options: {
       return Effect.andThen(
         timer,
         Effect.map(RunContext, (run) => {
-          if (HashSet.size(run.names) > 65536) return;
+          if (HashMap.size(run.names) > 16384) return;
           const state = JSON.stringify(next);
           if (state.length > 1024 * 1024) return;
           const runs = checkpoints.get(run.store) ?? new Map<string, Checkpoint>();
