@@ -1283,6 +1283,59 @@ it.effect("backoff and wait components reuse step.try and sleep history", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("replays only the unfinished polling iteration and preserves title numbering", () =>
+  Effect.gen(function* () {
+    const retry = retryWithBackoff({
+      id: "delay",
+      target: "fetch",
+      retries: 2,
+      initialDelay: 5000,
+    });
+    const poll = waitStep<number>({ id: "wait", to: "fetch", duration: 120000 });
+    const { boot } = yield* harness();
+    let calls = 0;
+    let visits = 0;
+    const watch = workflow("watch", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.gen(function* () {
+        yield* subject("https://example.com");
+        for (let i = (yield* poll.resume) ?? 0; i < 8; i++) {
+          visits++;
+          const result = yield* retry.run(
+            String(i),
+            Schema.Number,
+            Effect.suspend(() => (++calls === 5 ? Effect.fail("offline") : Effect.succeed(i))),
+          );
+          if (result.outcome !== "done") return -1;
+          yield* title(`Check ${result.value}`);
+          yield* poll.run(String(i), i + 1);
+        }
+        return calls;
+      }),
+    );
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const { runId } = yield* service.start("watch", {}, { idempotencyKey: "loop" });
+        yield* service.waitFor(runId, (run) => run.detail === "sleep wait-2");
+        expect(calls).toBe(3);
+        return runId;
+      }),
+      [watch],
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const done = yield* service.waitFor(runId, status("completed", "paused"));
+        expect(done.result).toBe(9);
+        expect(done.title).toBe("Check 7");
+        expect((yield* service.get(runId)).steps).toHaveLength(18);
+        expect(visits).toBeLessThanOrEqual(20);
+      }),
+      [watch],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("backoff survives replay and only waits between failed attempts", () =>
   Effect.gen(function* () {
     const retry = retryWithBackoff({

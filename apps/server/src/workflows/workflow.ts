@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -76,7 +77,8 @@ export class RunContext extends Context.Service<
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
     /** Names used so far in this pass over the body: two steps with one name would share a result. */
-    readonly names: Set<string>;
+    names: HashSet.HashSet<string>;
+    nextTitle: number;
     /** What the code of the step `name` may use. */
     readonly forStep: (name: string) => Context.Context<InStep>;
     /** The steps running now, which a cancelled run's cleanup waits for. */
@@ -117,14 +119,14 @@ export const claim = (name: string, internal = false) =>
         ),
       );
     }
-    if (run.names.has(name)) {
+    if (HashSet.has(run.names, name)) {
       return Effect.die(
         new Error(
           `Two steps in workflow ${run.workflow} are named "${name}". Names are unique in a run.`,
         ),
       );
     }
-    run.names.add(name);
+    run.names = HashSet.add(run.names, name);
     return Effect.succeed(run);
   });
 
@@ -778,7 +780,7 @@ export const within = <A, E, R>(
     // Numbered by how many came before in the body, which a replay walks the same way.
     let n = 1;
     const named = (index: number) => `${PLACE_PREFIX}${pool}${index === 1 ? "" : `#${index}`}`;
-    while (current.names.has(named(n))) n++;
+    while (HashSet.has(current.names, named(n))) n++;
     return holding(named(n), pool, options.limit, body);
   });
 };
@@ -806,8 +808,9 @@ export const title = (
   }
   return Effect.flatMap(RunContext, (current) => {
     // Numbered by how many came before in the body, which a replay walks the same way.
-    let n = 0;
-    while (current.names.has(`title/${n}`)) n++;
+    let n = current.nextTitle;
+    while (HashSet.has(current.names, `title/${n}`)) n++;
+    current.nextTitle = n + 1;
     const name = `title/${n}`;
     return Effect.flatMap(claim(name), (run) =>
       Activity.make({ name, execute: run.store.runTitle(run.runId, value) }),
@@ -836,7 +839,7 @@ export const tags = (
   return Effect.flatMap(RunContext, (current) => {
     // Numbered by how many came before in the body, which a replay walks the same way.
     let n = 0;
-    while (current.names.has(`tags/${n}`)) n++;
+    while (HashSet.has(current.names, `tags/${n}`)) n++;
     const name = `tags/${n}`;
     return Effect.flatMap(claim(name), (run) =>
       Activity.make({ name, execute: run.store.runTags(run.runId, kept) }),
@@ -860,7 +863,7 @@ export const subject = (
   return Effect.flatMap(RunContext, (current) => {
     // Numbered by how many came before in the body, which a replay walks the same way.
     let n = 0;
-    while (current.names.has(`subject/${n}`)) n++;
+    while (HashSet.has(current.names, `subject/${n}`)) n++;
     const name = `subject/${n}`;
     return Effect.flatMap(claim(name), (run) =>
       Activity.make({ name, execute: subjectSet(run.store, run.runId, reference) }),
@@ -1204,7 +1207,8 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             runId,
             workflow: definition.name,
             store,
-            names: new Set(),
+            names: HashSet.empty<string>(),
+            nextTitle: 0,
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
             inFlight: link.inFlight,
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {

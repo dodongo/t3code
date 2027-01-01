@@ -1,10 +1,18 @@
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as HashSet from "effect/HashSet";
 import * as Schema from "effect/Schema";
 import { checkOptions, durationOf } from "../workflows/options.ts";
 import type { InStep } from "../workflows/stepServices.ts";
-import { sleep, step, text, type InRun, type StepAttempt } from "../workflows/workflow.ts";
+import {
+  RunContext,
+  sleep,
+  step,
+  text,
+  type InRun,
+  type StepAttempt,
+} from "../workflows/workflow.ts";
 
 function delay(what: string, input: Duration.Input) {
   const millis = Duration.toMillis(durationOf(what, input));
@@ -14,8 +22,12 @@ function delay(what: string, input: Duration.Input) {
   return millis;
 }
 
-/** A durable timer and its graph node. Supply a unique key to run for each visit. */
-export function waitStep(options: {
+/**
+ * A durable timer and its graph node. Supply a unique key to run for each visit.
+ * For one sequential loop per component, read resume once before the loop and pass
+ * the next iteration's complete JSON state to run. Restart or eviction replays the journal.
+ */
+export function waitStep<A extends Schema.Json = never>(options: {
   readonly id: string;
   readonly prefix?: string;
   readonly duration: Duration.Input;
@@ -24,6 +36,8 @@ export function waitStep(options: {
   checkOptions("waitStep", options, ["id", "prefix", "duration", "to"]);
   const { id, prefix = id, to } = options;
   const duration = delay("waitStep duration", options.duration);
+  type Checkpoint = Pick<RunContext["Service"], "names" | "nextTitle"> & { state: string };
+  const checkpoints = new WeakMap<RunContext["Service"]["store"], Map<string, Checkpoint>>();
   return {
     node: {
       id,
@@ -31,7 +45,31 @@ export function waitStep(options: {
       label: `Wait ${Duration.format(Duration.millis(duration))}`,
       next: [{ to, label: "Timer elapsed" }],
     },
-    run: (key: string) => sleep(`${prefix}-${key}`, duration),
+    resume: Effect.map(RunContext, (run) => {
+      const saved = checkpoints.get(run.store)?.get(run.runId);
+      if (saved === undefined) return undefined;
+      run.names = HashSet.union(saved.names, run.names);
+      run.nextTitle = saved.nextTitle;
+      return JSON.parse(saved.state) as A;
+    }),
+    run: (key: string, next?: A) => {
+      const timer = sleep(`${prefix}-${key}`, duration);
+      if (next === undefined) return timer;
+      return Effect.andThen(
+        timer,
+        Effect.map(RunContext, (run) => {
+          if (HashSet.size(run.names) > 65536) return;
+          const state = JSON.stringify(next);
+          if (state.length > 1024 * 1024) return;
+          const runs = checkpoints.get(run.store) ?? new Map<string, Checkpoint>();
+          checkpoints.set(run.store, runs);
+          runs.delete(run.runId);
+          const oldest = runs.keys().next();
+          if (runs.size >= 16 && !oldest.done) runs.delete(oldest.value);
+          runs.set(run.runId, { names: run.names, nextTitle: run.nextTitle, state });
+        }),
+      );
+    },
   };
 }
 
