@@ -80,7 +80,7 @@ function elfFixture(machine: number, version: string): Buffer {
 }
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF scan", () => {
-  it.each([62])(
+  it.each([62, 183])(
     "checks executable, addon and extensionless ELF requirements for machine %s",
     async (machine) => {
       const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-glibc-"));
@@ -89,20 +89,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
         const native = NodePath.join(app, "resources/app.asar.unpacked/node_modules/addon");
         await NodeFSP.mkdir(native, { recursive: true });
         await NodeFSP.writeFile(NodePath.join(app, "t3code"), elfFixture(machine, "2.25"));
-        await NodeFSP.writeFile(NodePath.join(native, "pty.node"), elfFixture(machine, "2.34"));
+        await NodeFSP.writeFile(NodePath.join(native, "pty.node"), elfFixture(machine, "2.43"));
         await NodeFSP.writeFile(NodePath.join(app, "not-elf"), "GLIBC_2.99");
         await NodeFSP.writeFile(NodePath.join(root, "outside"), elfFixture(machine, "2.99"));
         await NodeFSP.symlink("../outside", NodePath.join(app, "symlink"));
-        expect(await scanGlibcNeeds(app)).toEqual({ minimum: "2.34", elfCount: 2 });
+        expect(await scanGlibcNeeds(app)).toEqual({ minimum: "2.43", elfCount: 2 });
         const deb = { name: "deb", options: { depends: ["libnss3"] } };
         for (let arch = 0; arch < 2; arch++) {
           await afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] });
         }
+        expect(deb.options.depends).toEqual(["libnss3", "libc6 (>= 2.43)"]);
+        await NodeFSP.writeFile(NodePath.join(native, "pty.node"), elfFixture(machine, "2.34"));
+        await afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] });
         expect(deb.options.depends).toEqual(["libnss3", "libc6 (>= 2.34)"]);
-        await NodeFSP.writeFile(NodePath.join(native, "helper"), elfFixture(machine, "2.40"));
+        await NodeFSP.writeFile(NodePath.join(native, "helper"), elfFixture(machine, "2.44"));
         await expect(
           afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] }),
-        ).rejects.toThrow(/helper.*GLIBC_2\.40.*2\.39/s);
+        ).rejects.toThrow(/helper.*GLIBC_2\.44.*2\.43/s);
         await NodeFSP.writeFile(NodePath.join(native, "helper"), Buffer.from("\x7fELFbroken"));
         await expect(scanGlibcNeeds(app)).rejects.toThrow(/helper/);
       } finally {
