@@ -34,14 +34,48 @@ describe(graphLayout, () => {
     },
   );
 
+  it.each([280, 296, 336, 569, 910])(
+    "keeps straight labels clear of neighboring lines at %ipx",
+    (width) => {
+      const { links } = graphLayout(monitor, width);
+      const later = links.find(({ from, to }) => from === 0 && to === 3)!;
+      const elapsed = links.find(({ from, to }) => from === 3 && to === 0)!;
+      const complete = links.find(({ from, to }) => from === 2 && to === 0)!;
+      const workReturn = Number(complete.d.split("H")[1]!.split("V")[0]);
+      expect(elapsed.x + elapsed.maxWidth / 2).toBeLessThan(later.x);
+      expect(later.x + later.maxWidth / 2).toBeLessThan(workReturn);
+    },
+  );
+
+  it("reuses side lanes for disjoint row spans on small screens", () => {
+    const nodes = Array.from({ length: 8 }, (_, i) => {
+      const start = i * 5;
+      return [
+        node(`Start ${i}`, start + 1, start + 2, start + 3, start + 4),
+        node(`Retry ${i}`),
+        node(`Wait ${i}`),
+        node(`Run ${i}`),
+        node(`End ${i}`),
+      ];
+    }).flat();
+    const { links } = graphLayout(nodes, 320);
+    const lanes = links
+      .filter(({ from, to }) => to - from === 4)
+      .map(({ d }) => d.split("H")[1]!.split("V")[0]);
+    expect(lanes).toHaveLength(8);
+    expect(new Set(lanes).size).toBe(1);
+  });
+
   it.each([280, 569, 910])("keeps side lanes and arrival segments distinct at %ipx", (width) => {
-    const { links } = graphLayout(
+    const { links, boxes } = graphLayout(
       [check, node("Retry", 0, 4), ...monitor.slice(2, 4), node("Done", 0, 1, 2)],
       width,
     );
     const segments: { axis: string; position: number; min: number; max: number }[] = [];
-    for (const { d } of links) {
-      if (!d.includes("V")) continue;
+    const crossRow = links.filter(({ from, to }) => boxes.get(from)!.y !== boxes.get(to)!.y);
+    expect(crossRow).toHaveLength(9);
+    for (const { d } of crossRow) {
+      expect(d).toMatch(/^M[\d.]+ [\d.]+V[\d.]+(?:H[\d.]+V[\d.]+){1,2}$/);
       const [start, ...turns] = d.slice(1).split(/(?=[VH])/);
       let [x = 0, y = 0] = start!.split(" ").map(Number);
       for (const turn of turns) {

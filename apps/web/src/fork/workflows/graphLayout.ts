@@ -22,8 +22,17 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     rows.push(row);
   }
   const rowOf = new Map(rows.flatMap((row, r) => row.map((index) => [index, r] as const)));
-  let left = 0;
-  let right = 0;
+  type Bands = { min: number; max: number }[][];
+  function reserve(bands: Bands, min: number, max: number, clearance = 6) {
+    let band = bands.findIndex((spans) =>
+      spans.every((span) => span.max + clearance <= min || max + clearance <= span.min),
+    );
+    if (band < 0) band = bands.push([]) - 1;
+    bands[band]!.push({ min, max });
+    return band;
+  }
+  const left: Bands = [];
+  const right: Bands = [];
   const links = nodes.flatMap((node, from) => {
     const destinations = new Map<number, string[]>();
     for (const { to, label } of node.paths) {
@@ -32,8 +41,15 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
       destinations.set(to, labels);
     }
     return [...destinations].map(([to, labels]) => {
-      const delta = rowOf.get(to)! - rowOf.get(from)!;
-      const lane = delta > 1 ? right++ : delta < -1 ? left++ : undefined;
+      const startRow = rowOf.get(from)!;
+      const endRow = rowOf.get(to)!;
+      const delta = endRow - startRow;
+      const lane =
+        delta > 1
+          ? reserve(right, startRow, endRow, 0)
+          : delta < -1
+            ? reserve(left, endRow, startRow, 0)
+            : undefined;
       const route: "unused" | "taken" = node.paths.some(
         (path) => path.to === to && path.passes.length,
       )
@@ -43,20 +59,14 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
       return { from, to, delta, lane, route, both, label: labels.join(" / ") };
     });
   });
-  const pad = Math.max(wide ? 24 : 6, Math.min(width * 0.13, 6 * Math.max(left, right)));
+  const pad = Math.max(
+    wide ? 24 : 6,
+    Math.min(width * 0.13, 6 * Math.max(left.length, right.length)),
+  );
   const card = Math.max(1, Math.min(240, (width - 2 * pad - gap) / 2));
   const labelWidth = Math.min(100, card);
   const boxes = new Map<number, { x: number; y: number }>();
-  const tracks = rows.map(() => [] as { min: number; max: number }[][]);
-  function reserve(row: number, min: number, max: number) {
-    const bands = tracks[row]!;
-    let band = bands.findIndex((spans) =>
-      spans.every((span) => span.max + 6 <= min || max + 6 <= span.min),
-    );
-    if (band < 0) band = bands.push([]) - 1;
-    bands[band]!.push({ min, max });
-    return band;
-  }
+  const tracks = rows.map((): Bands => []);
   const loops = new Set<number>();
   const loopRadius = 22;
   rows.forEach((row) => {
@@ -104,14 +114,14 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
     const above = rowOf.get(from)! - (down ? 0 : 1);
     const approach = rowOf.get(to)! - (down ? 1 : 0);
     const column = Math.sign(a - (width - card) / 2);
-    const straight = 0.5 + column * 0.18 + (both ? Math.sign(delta) * 0.16 : 0);
-    const position = long ? (lane + 0.5) / (down ? right : left) : 0;
+    const straight = 0.5 + column * 0.2 + (both ? Math.sign(delta) * 0.15 : 0);
+    const position = long ? (lane + 0.5) / (down ? right.length : left.length) : 0;
     const side = down ? width - pad * position : pad * position;
-    const start = port(above, a, direction ? 0.5 + direction * (long ? 0.41 : 0.3) : straight);
+    const start = port(above, a, direction ? 0.5 + direction * (long ? 0.41 : 0.31) : straight);
     const end = !direction
       ? start
-      : port(approach, b, 0.5 + direction * (long ? 0.41 : down || both ? -0.19 : -0.3));
-    const maxWidth = direction ? labelWidth : Math.min(labelWidth, Math.max(56, card * 0.48));
+      : port(approach, b, 0.5 + direction * (long ? 0.41 : down || both ? -0.21 : -0.31));
+    const maxWidth = direction ? labelWidth : Math.min(labelWidth, Math.max(48, card * 0.4));
     const middle = long ? (start + side) / 2 : direction ? (a + b + card) / 2 : start;
     const inset = (direction ? pad : 0) + maxWidth / 2;
     const x = Math.max(inset, Math.min(width - inset, middle));
@@ -122,11 +132,12 @@ export function graphLayout(nodes: readonly GraphNode[], width: number) {
   for (const v of routes) {
     const bend = v.long ? v.side : v.end;
     v.band = reserve(
-      v.above,
+      tracks[v.above]!,
       Math.min(v.start, bend, v.x - v.maxWidth / 2),
       Math.max(v.start, bend, v.x + v.maxWidth / 2),
     );
-    if (v.long) v.arrival = reserve(v.approach, Math.min(v.side, v.end), Math.max(v.side, v.end));
+    if (v.long)
+      v.arrival = reserve(tracks[v.approach]!, Math.min(v.side, v.end), Math.max(v.side, v.end));
   }
   let canvasHeight = 0;
   const stride = wide ? 30 : 40;
