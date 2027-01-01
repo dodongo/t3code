@@ -1284,6 +1284,59 @@ it.effect("backoff and wait components reuse step.try and sleep history", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("isolates checkpoints when more monitors wake than fit in memory", () =>
+  Effect.gen(function* () {
+    const poll = waitStep<{ owner: number; index: number }>({
+      id: "wait",
+      to: "fetch",
+      duration: 120000,
+    });
+    const { boot } = yield* harness();
+    let visits = 0;
+    let calls = 0;
+    const watch = workflow("watch", { version: 1, payload: Schema.Number }, (owner) =>
+      Effect.gen(function* () {
+        const saved = yield* poll.resume;
+        if (saved && saved.owner !== owner) return -1;
+        for (let i = saved?.index ?? 0; i < 4; i++) {
+          visits++;
+          yield* step(
+            `fetch-${i}`,
+            { returns: Schema.Number },
+            Effect.sync(() => ++calls),
+          );
+          yield* poll.run(String(i), { owner, index: i + 1 });
+        }
+        return owner;
+      }),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const ids = [];
+        for (let owner = 0; owner < 17; owner++) {
+          const { runId } = yield* service.start("watch", owner, { idempotencyKey: String(owner) });
+          yield* service.waitFor(runId, (run) => run.detail === "sleep wait-0");
+          ids.push(runId);
+        }
+        for (const [owner, runId] of ids.entries()) {
+          const done = yield* service.waitFor(runId, status("completed", "paused"));
+          expect(done.result).toBe(owner);
+        }
+        expect(calls).toBe(17 * 4);
+        expect(visits).toBe(16 * 8 + 14);
+        yield* TestClock.adjust("5 minutes");
+        const { runId } = yield* service.start("watch", 17, { idempotencyKey: "17" });
+        const last = yield* service.waitFor(runId, status("completed", "paused"));
+        expect(last.result).toBe(17);
+        expect(calls).toBe(18 * 4);
+        expect(visits).toBe(17 * 8 + 14);
+      }),
+      [watch],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("keeps advancing polling checkpoints after a month of checks", () =>
   Effect.gen(function* () {
     const poll = waitStep<number>({ id: "wait", to: "fetch", duration: 120000 });

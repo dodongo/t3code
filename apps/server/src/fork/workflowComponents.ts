@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -37,7 +38,13 @@ export function waitStep<A extends Schema.Json = never>(options: {
   checkOptions("waitStep", options, ["id", "prefix", "duration", "to"]);
   const { id, prefix = id, to } = options;
   const duration = delay("waitStep duration", options.duration);
-  type Checkpoint = Pick<RunContext["Service"], "names" | "nextTitle"> & { state: string };
+  type Checkpoint = Pick<RunContext["Service"], "names" | "nextTitle"> & {
+    state: string;
+    protectedUntil: number;
+  };
+  const stateCodec = Schema.fromJsonString(Schema.Unknown);
+  const encodeState = Schema.encodeEffect(stateCodec);
+  const decodeState = Schema.decodeSync(stateCodec);
   const checkpoints = new WeakMap<RunContext["Service"]["store"], Map<string, Checkpoint>>();
   return {
     node: {
@@ -56,23 +63,32 @@ export function waitStep<A extends Schema.Json = never>(options: {
       }
       run.names = names;
       run.nextTitle = saved.nextTitle;
-      return JSON.parse(saved.state) as A;
+      return decodeState(saved.state) as A;
     }),
     run: (key: string, next?: A) => {
       const timer = sleep(`${prefix}-${key}`, duration);
       if (next === undefined) return timer;
       return Effect.andThen(
         timer,
-        Effect.map(RunContext, (run) => {
+        Effect.gen(function* () {
+          const run = yield* RunContext;
           if (HashMap.size(run.names) > 16384) return;
-          const state = JSON.stringify(next);
-          if (state.length > 1024 * 1024) return;
+          const now = yield* Clock.currentTimeMillis;
           const runs = checkpoints.get(run.store) ?? new Map<string, Checkpoint>();
+          const oldest = runs.entries().next();
+          const full = runs.size >= 16 && !runs.has(run.runId);
+          if (full && !oldest.done && oldest.value[1].protectedUntil > now) return;
+          const state = yield* Effect.orDie(encodeState(next));
+          if (state.length > 1024 * 1024) return;
           checkpoints.set(run.store, runs);
+          if (full && !oldest.done) runs.delete(oldest.value[0]);
           runs.delete(run.runId);
-          const oldest = runs.keys().next();
-          if (runs.size >= 16 && !oldest.done) runs.delete(oldest.value);
-          runs.set(run.runId, { names: run.names, nextTitle: run.nextTitle, state });
+          runs.set(run.runId, {
+            names: run.names,
+            nextTitle: run.nextTitle,
+            state,
+            protectedUntil: now + 2 * duration,
+          });
         }),
       );
     },
