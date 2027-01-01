@@ -9,7 +9,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
+import { layerEmptyUsageSources } from "../../../../testkit/usageSources.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
@@ -37,6 +39,30 @@ const threadId = ThreadId.make("thread:preferences");
 const projectId = ProjectId.make("project:preferences");
 const runId = RunId.make("run:preferences");
 
+it.effect("t3_usage_read returns pooled quotas without credential identifiers", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = (yield* toolkit
+      .handle("t3_usage_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(result).toMatchObject({
+      environmentId,
+      pools: [
+        {
+          driver: "codex",
+          windows: [
+            {
+              remainingPercent: 85,
+              pace: "ahead",
+              resets: [{ at: "1970-01-08T00:00:00.000Z", restoresPercent: 15 }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toContain("private");
+  }).pipe(Effect.provide(layerEnvironment())),
+);
 const seedState = Layer.effectDiscard(
   Effect.gen(function* () {
     const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -107,6 +133,35 @@ const layerEnvironment = (
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    providerRegistry: ProviderRegistryMock.layer([
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "1970-01-01T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+        usageLimits: {
+          checkedAt: "1970-01-01T00:00:00.000Z",
+          credentialFingerprint: "private",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 15,
+              resetsAt: "1970-01-08T00:00:00.000Z",
+              windowDurationMins: 10080,
+            },
+          ],
+        },
+      },
+    ]),
     prefix: "t3-mcp-environment-",
     name: "mcp-environment",
     environmentDescriptor: {
@@ -143,6 +198,7 @@ const layerEnvironment = (
   return McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
+        layerEmptyUsageSources,
         layerSignIn,
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId,

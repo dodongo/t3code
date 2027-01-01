@@ -22,6 +22,9 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
+import { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -67,6 +70,50 @@ const Machine = Schema.Struct({
   memoryTotalGb: Schema.Number,
   diskFreeGb: Schema.NullOr(Schema.Number),
 });
+const UsageReadTool = Tool.make("t3_usage_read", {
+  ...shared,
+  dependencies: [
+    ...shared.dependencies,
+    ProviderRegistry.ProviderRegistry,
+    UsageLimitSources.UsageLimitSources,
+  ],
+  description:
+    "Read cached provider quotas for one environment. Returns pooled limits, pace, reset times and per-account model windows. Missing limits do not mean unlimited usage.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: Schema.Struct({
+    environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
+    readAt: Schema.String,
+    pools: Schema.Array(
+      Schema.Struct({
+        driver: Schema.String,
+        accounts: Schema.Array(
+          Schema.Struct({
+            displayName: Schema.NullOr(Schema.String),
+            checkedAt: Schema.String,
+            instanceId: Schema.NullOr(Schema.String),
+            windows: Schema.Array(ServerProviderUsageWindow),
+          }),
+        ),
+        windows: Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            kind: Schema.String,
+            label: Schema.String,
+            remainingPercent: Schema.Number,
+            usedPercent: Schema.Number,
+            pace: Schema.NullOr(Schema.Literals(["ahead", "on", "under"])),
+            paceRemainingPercent: Schema.NullOr(Schema.Number),
+            resets: Schema.Array(
+              Schema.Struct({ at: Schema.String, restoresPercent: Schema.Number }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
@@ -155,6 +202,7 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   }),
 }).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
+  UsageReadTool,
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,

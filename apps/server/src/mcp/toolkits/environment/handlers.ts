@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import type {
@@ -18,6 +19,14 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
+import * as Clock from "effect/Clock";
+import {
+  collectLimitAccounts,
+  collectLimitPools,
+  displayLimitWindows,
+} from "@t3tools/shared/usageLimits";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -307,6 +316,61 @@ const access = Effect.gen(function* () {
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
+  t3_usage_read: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const {
+        descriptor: { environmentId, label },
+      } = yield* access;
+      const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+      const usageLimitSources = yield* (yield* UsageLimitSources.UsageLimitSources).current;
+      const now = yield* Clock.currentTimeMillis;
+      const accounts = collectLimitAccounts(
+        new Map([
+          [
+            environmentId,
+            { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
+          ],
+        ]),
+      );
+      return {
+        environmentId,
+        readAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+        pools: collectLimitPools(accounts, now).map((pool) => ({
+          driver: pool.driver,
+          accounts: pool.accounts.map(({ displayName, namedBy, limits }) => ({
+            displayName,
+            checkedAt: limits.checkedAt,
+            instanceId: namedBy?.instanceId ?? null,
+            windows: limits.windows,
+          })),
+          windows: displayLimitWindows(pool).map(
+            ({
+              id,
+              kind,
+              label,
+              remainingPercent,
+              usedPercent,
+              pace,
+              paceRemainingPercent,
+              resets,
+            }) => ({
+              id,
+              kind,
+              label,
+              remainingPercent,
+              usedPercent,
+              pace,
+              paceRemainingPercent,
+              resets: resets.map(({ at, restoresPercent }) => ({
+                at: DateTime.formatIso(DateTime.makeUnsafe(at)),
+                restoresPercent,
+              })),
+            }),
+          ),
+        })),
+      };
+    }),
+  ),
   t3_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;

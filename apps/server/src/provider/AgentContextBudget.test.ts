@@ -1,3 +1,4 @@
+import { layerEmptyUsageSources } from "../../testkit/usageSources.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -178,6 +179,7 @@ const layerRoot = Layer.mergeAll(
   ServerSettings.layerTest(),
   ModelManifest.layerTest,
   ProviderRegistry.layerEmpty,
+  layerEmptyUsageSources,
   layerEmptyProviderInstanceRegistry,
   ProviderInstallationGate.layer,
   ThreadViewers.layer,
