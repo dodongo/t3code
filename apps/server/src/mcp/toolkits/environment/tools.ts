@@ -207,6 +207,7 @@ const UsageBreakdown = Schema.Struct({
     }),
   ),
   accessRequired: Schema.Array(UsageProviderKind),
+  inProgress: Schema.Boolean,
   outsideRetention: Schema.Boolean,
   duplicateSources: Schema.Number,
   sessions: Schema.Number,

@@ -431,6 +431,9 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           timeZone,
           adjustForTimeZone: period.sinceTime === undefined,
         });
+        const inProgress =
+          period.untilTime === undefined &&
+          untilDay >= DateTime.formatIsoDate(DateTime.makeZonedUnsafe(now, { timeZone }));
         const outsideRetention =
           usageHistoryRetentionDays !== "unlimited" &&
           DateTime.toEpochMillis(startTime) < now - usageHistoryRetentionDays * 86400000;
@@ -497,6 +500,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             cacheSavingsStatus,
             categoryCost,
             partial:
+              inProgress ||
               outsideRetention ||
               accessRequired.length > 0 ||
               !sources.length ||
@@ -521,6 +525,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               refreshing: refreshing ?? false,
             })),
             accessRequired,
+            inProgress,
             outsideRetention,
             duplicateSources: merged.duplicateSources.length,
             sessions,

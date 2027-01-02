@@ -87,6 +87,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
+      const ongoing = (yield* toolkit
+        .handle("t3_usage_read", { history, providers: ["codex"] })
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      expect(ongoing).toMatchObject({
+        history: { partial: true },
+        breakdown: { inProgress: true },
+      });
+      yield* TestClock.setTime(Date.UTC(2026, 11, 8, 5));
       const result = (yield* toolkit
         .handle("t3_usage_read", { history, providers: ["codex"] })
         .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
@@ -109,6 +117,7 @@ it.effect(
           categoryCost: { input: 2, cacheRead: 1, cacheWrite: 2, output: 1, unsplit: 0 },
         },
         breakdown: {
+          inProgress: false,
           sessions: 1,
           totalTokens: 38,
           reasoningTokens: 1,
@@ -129,6 +138,21 @@ it.effect(
         .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
       expect(again).toMatchObject({ history: { partial: false }, breakdown: { models: [] } });
       expect(again).not.toHaveProperty("breakdown.periods");
+      const first = (yield* toolkit
+        .handle("t3_usage_read", { history })
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      if (!first || !("breakdown" in first) || first.breakdown?.nextModelOffset !== 50)
+        throw new Error("Expected a second page after 50 models");
+      expect(first.breakdown.models).toHaveLength(50);
+      const last = (yield* toolkit
+        .handle("t3_usage_read", { history, modelOffset: first.breakdown.nextModelOffset })
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      expect(last).toMatchObject({
+        history: first.history,
+        breakdown: { nextModelOffset: null, models: [{ model: "pi-50" }] },
+      });
+      expect(first.breakdown.models.map((row) => row.model)).not.toContain("pi-50");
+      expect(last).not.toHaveProperty("breakdown.periods");
       const older = (yield* toolkit
         .handle("t3_usage_read", {
           history: { ...history, sinceDay: UsageDay.make("2026-08-01") },
@@ -175,10 +199,10 @@ it.effect(
                 distinctSessions: 1,
                 message: "private",
               })),
-              buckets: (["codex", "pi"] as const).map((provider) => ({
+              buckets: Array.from({ length: 51 }, (_, index) => ({
                 day: history.sinceDay,
-                provider,
-                model: "model",
+                provider: index === 0 ? ("codex" as const) : ("pi" as const),
+                model: index === 0 ? "model" : "pi-" + index,
                 sourcePath: "private",
                 costUsd: 6,
                 t3CostUsd: 4,
