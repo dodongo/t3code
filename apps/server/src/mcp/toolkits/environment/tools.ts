@@ -24,6 +24,16 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import {
+  UsageCategoryCost,
+  UsageDay,
+  UsageProviderKind,
+  UsageSourceStatus,
+  UsageTokenTotals,
+  UsagePricingStatus,
+} from "@t3tools/contracts/usage";
+import * as UsageService from "../../../usage/UsageService.ts";
 import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
 import {
   HttpQuotaAccount,
@@ -154,17 +164,105 @@ const Machine = Schema.Struct({
   memoryTotalGb: Schema.Number,
   diskFreeGb: Schema.NullOr(Schema.Number),
 });
+const UsagePeriod = { sinceDay: UsageDay, untilDay: UsageDay, timeZone: TrimmedNonEmptyString };
+const Spend = { costUsd: Schema.Number, totalTokens: Schema.Number };
+const SpendingShare = {
+  ...Spend,
+  records: Schema.Number,
+  provider: UsageProviderKind,
+  costShare: Schema.Number,
+  tokenShare: Schema.Number,
+};
+const Savings = {
+  cacheSavingsUsd: Schema.Number,
+  cacheSavingsStatus: Schema.Literals(["complete", "partial", "unavailable"]),
+};
+const UsageHistory = Schema.Struct({
+  environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
+  ...UsagePeriod,
+  sinceTime: Schema.optionalKey(Schema.String),
+  untilTime: Schema.optionalKey(Schema.String),
+  providers: Schema.Array(UsageProviderKind),
+  costUsd: Schema.Number,
+  t3CostUsd: Schema.Number,
+  records: Schema.Number,
+  unpricedRecords: Schema.Number,
+  uncachedInputTokens: Schema.Number,
+  cachedInputTokens: Schema.Number,
+  cacheCreationTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  ...Savings,
+  categoryCost: Schema.Struct({ ...UsageCategoryCost.fields, unsplit: Schema.Number }),
+  partial: Schema.Boolean,
+});
+const UsageBreakdown = Schema.Struct({
+  readAt: Schema.String,
+  pricing: UsagePricingStatus,
+  sources: Schema.Array(
+    Schema.Struct({
+      provider: UsageProviderKind,
+      status: UsageSourceStatus,
+      malformedRecords: Schema.Number,
+      refreshing: Schema.Boolean,
+    }),
+  ),
+  accessRequired: Schema.Array(UsageProviderKind),
+  duplicateSources: Schema.Number,
+  sessions: Schema.Number,
+  totalTokens: Schema.Number,
+  reasoningTokens: Schema.Number,
+  costQuality: Schema.Struct({
+    providerReportedShare: Schema.Number,
+    modelPricedShare: Schema.Number,
+    unpricedShare: Schema.Number,
+  }),
+  speedCost: Schema.Struct({
+    standard: Schema.Number,
+    fast: Schema.Number,
+    ultrafast: Schema.Number,
+    premium: Schema.Number,
+  }),
+  providers: Schema.Array(
+    Schema.Struct({ ...SpendingShare, sessions: Schema.Number, t3CostUsd: Schema.Number }),
+  ),
+  models: Schema.Array(
+    Schema.Struct({
+      ...SpendingShare,
+      model: Schema.String,
+      tokens: UsageTokenTotals,
+      unpricedRecords: Schema.Number,
+      unpricedTokens: Schema.Number,
+    }),
+  ),
+  nextModelOffset: Schema.NullOr(NonNegativeInt),
+  periods: Schema.Array(
+    Schema.Struct({
+      ...Spend,
+      day: Schema.String,
+      hourStart: Schema.optionalKey(Schema.String),
+      byProvider: Schema.Array(Schema.Struct({ ...Spend, provider: UsageProviderKind })),
+    }),
+  ),
+});
 const UsageReadTool = Tool.make("t3_usage_read", {
   ...shared,
   dependencies: [
     ...shared.dependencies,
     ProviderRegistry.ProviderRegistry,
     UsageLimitSources.UsageLimitSources,
+    UsageService.UsageService,
   ],
   description:
-    "Read cached provider quotas for one environment. Returns pooled limits, pace, reset times and per-account model windows. Missing limits do not mean unlimited usage.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+    "Read one environment's cached quotas, pace and resets. Missing limits do not mean unlimited. Add history: '24h' (target local time) or {sinceDay, untilDay, timeZone} (inclusive YYYY-MM-DD, up to 366 days, IANA zone) for Usage page estimates, not invoices. Repeat per linked environment. Shared sources may overlap. Follow breakdown.nextModelOffset with modelOffset. Unpriced records lack costs, reasoning is part of output.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    history: Schema.optionalKey(Schema.Union([Schema.Literal("24h"), Schema.Struct(UsagePeriod)])),
+    providers: Schema.optionalKey(Schema.Array(UsageProviderKind)),
+    modelOffset: Schema.optionalKey(NonNegativeInt),
+  }),
   success: Schema.Struct({
+    history: Schema.optionalKey(UsageHistory),
+    breakdown: Schema.optionalKey(UsageBreakdown),
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     readAt: Schema.String,
     quotaSources: Schema.Array(

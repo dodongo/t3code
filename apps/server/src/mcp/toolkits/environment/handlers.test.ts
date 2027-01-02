@@ -1,3 +1,10 @@
+import {
+  USAGE_CONTRACT_VERSION,
+  UsageDay,
+  type UsageSummaryInput,
+  UsageReadError,
+} from "@t3tools/contracts/usage";
+import type { UsageService } from "../../../usage/UsageService.ts";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { expect, it } from "@effect/vitest";
 import {
@@ -46,6 +53,7 @@ it.effect("t3_usage_read returns pooled quotas without credential identifiers", 
     const result = (yield* toolkit
       .handle("t3_usage_read", {})
       .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(result).not.toHaveProperty("history");
     expect(result).toMatchObject({
       environmentId,
       quotaSources: [
@@ -66,6 +74,156 @@ it.effect("t3_usage_read returns pooled quotas without credential identifiers", 
     });
     expect(JSON.stringify(result)).not.toContain("private");
   }).pipe(Effect.provide(layerEnvironment())),
+);
+const history = {
+  sinceDay: UsageDay.make("2026-12-01"),
+  untilDay: UsageDay.make("2026-12-07"),
+  timeZone: "America/New_York",
+};
+const client = { sessionId: "test", label: "test", access: "read-only" as const };
+it.effect(
+  "t3_usage_read uses Usage totals and only discloses aggregate history to agents and links",
+  () =>
+    Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const result = (yield* toolkit
+        .handle("t3_usage_read", { history, providers: ["codex"] })
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      expect(result).toMatchObject({
+        history: {
+          ...history,
+          environmentId,
+          providers: ["codex"],
+          costUsd: 6,
+          t3CostUsd: 4,
+          cachedInputTokens: 20,
+          cacheCreationTokens: 5,
+          uncachedInputTokens: 10,
+          outputTokens: 3,
+          records: 2,
+          unpricedRecords: 0,
+          partial: false,
+          cacheSavingsUsd: 8,
+          cacheSavingsStatus: "complete",
+          categoryCost: { input: 2, cacheRead: 1, cacheWrite: 2, output: 1, unsplit: 0 },
+        },
+        breakdown: {
+          sessions: 1,
+          totalTokens: 38,
+          reasoningTokens: 1,
+          providers: [{ provider: "codex", t3CostUsd: 4 }],
+          models: [{ model: "model", tokens: { cachedInputTokens: 20 } }],
+          periods: [
+            {
+              day: history.sinceDay,
+              byProvider: [{ provider: "codex", costUsd: 6, totalTokens: 38 }],
+            },
+          ],
+          nextModelOffset: null,
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain("private");
+    }).pipe(
+      Effect.provide(
+        layerEnvironment({
+          client: { ...client, linked: true },
+          readSummary: (input) => {
+            expect(input).toEqual({ ...history, awaitRefresh: true });
+            return Effect.succeed({
+              ...history,
+              contractVersion: USAGE_CONTRACT_VERSION,
+              readAt: "2026-12-08T00:00:00Z",
+              scanDurationMs: 1,
+              pricing: { status: "fresh", source: "private", fetchedAt: null, knownModels: 1 },
+              sources: (["codex", "pi"] as const).map((provider) => ({
+                fingerprint: {
+                  hostId: "private",
+                  volumeId: "private",
+                  resolvedHomePath: "private",
+                  provider,
+                },
+                status: provider === "pi" ? ("partial" as const) : ("ok" as const),
+                scannedFiles: 1,
+                skippedFiles: 0,
+                malformedRecords: 0,
+                distinctSessions: 1,
+                message: "private",
+              })),
+              buckets: (["codex", "pi"] as const).map((provider) => ({
+                day: history.sinceDay,
+                provider,
+                model: "model",
+                sourcePath: "private",
+                costUsd: 6,
+                t3CostUsd: 4,
+                cacheSavingsUsd: 8,
+                pricedCachedInputTokens: 20,
+                categoryCostUsd: { input: 2, cacheRead: 1, cacheWrite: 2, output: 1 },
+                costSource: "modelPriced" as const,
+                totals: {
+                  uncachedInputTokens: 10,
+                  cachedInputTokens: 20,
+                  cacheCreationTokens: 5,
+                  outputTokens: 3,
+                  reasoningTokens: 1,
+                },
+                records: 2,
+                unpricedRecords: 0,
+                sessions: 1,
+              })),
+            });
+          },
+        }),
+      ),
+    ),
+);
+it.effect("t3_usage_read rejects invalid ranges and filters before scanning", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    for (const query of [
+      { providers: ["pi" as const] },
+      { history: { ...history, timeZone: "bad/zone" } },
+      { history: { ...history, sinceDay: UsageDay.make("2026-02-30") } },
+      { history: { ...history, sinceDay: UsageDay.make("2023-01-01") } },
+    ]) {
+      const result = (yield* toolkit
+        .handle("t3_usage_read", query)
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      expect(result).toMatchObject({ code: "invalid_request" });
+    }
+  }).pipe(Effect.provide(layerEnvironment())),
+);
+it.effect("t3_usage_read refuses unlinked MCP clients before scanning", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = (yield* toolkit
+      .handle("t3_usage_read", { history })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(result).toMatchObject({ code: "capability_denied" });
+  }).pipe(Effect.provide(layerEnvironment({ client }))),
+);
+it.effect("t3_usage_read sends an hourly day and redacts scan errors", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = (yield* toolkit
+      .handle("t3_usage_read", { history: "24h" })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(result).toMatchObject({ code: "orchestration_error" });
+    expect(JSON.stringify(result)).not.toContain("private");
+  }).pipe(
+    Effect.provide(
+      layerEnvironment({
+        readSummary: (input: UsageSummaryInput) => {
+          expect(input).toMatchObject({
+            resolution: "hour",
+            sinceTime: "1969-12-31T00:00:00.000Z",
+            untilTime: "1970-01-01T00:00:00.000Z",
+          });
+          return Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "private" }));
+        },
+      }),
+    ),
+  ),
 );
 it.effect("environment preferences round-trip server settings without exposing credentials", () =>
   Effect.gen(function* () {
@@ -243,6 +401,8 @@ const seedState = Layer.effectDiscard(
 
 const layerEnvironment = (
   overrides: {
+    readonly readSummary?: UsageService["Service"]["readSummary"];
+    readonly client?: McpInvocationContext.McpClientCaller;
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
   } = {},
@@ -313,23 +473,26 @@ const layerEnvironment = (
   return McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        layerUsageSources([
-          {
-            kind: "http",
-            label: "HTTP",
-            id: UsageLimitSourceId.make("private-id"),
-            checkedAt: "1970-01-01T00:00:00.000Z",
-            endpoint: "https://private.example",
-            accounts: [],
-            quotaAccounts: [
-              {
-                id: "private-account",
-                label: "team",
-                windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 20 }],
-              },
-            ],
-          },
-        ]),
+        layerUsageSources(
+          [
+            {
+              kind: "http",
+              label: "HTTP",
+              id: UsageLimitSourceId.make("private-id"),
+              checkedAt: "1970-01-01T00:00:00.000Z",
+              endpoint: "https://private.example",
+              accounts: [],
+              quotaAccounts: [
+                {
+                  id: "private-account",
+                  label: "team",
+                  windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 20 }],
+                },
+              ],
+            },
+          ],
+          overrides.readSummary,
+        ),
 
         layerSignIn,
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
@@ -340,7 +503,7 @@ const layerEnvironment = (
             providerSessionId: "provider:preferences",
             providerInstanceId: ProviderInstanceId.make("codex"),
           },
-          client: undefined,
+          client: overrides.client,
           capabilities: new Set(["orchestration" as const]),
           issuedAt: 0,
         }),
