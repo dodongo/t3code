@@ -207,6 +207,7 @@ const UsageBreakdown = Schema.Struct({
     }),
   ),
   accessRequired: Schema.Array(UsageProviderKind),
+  outsideRetention: Schema.Boolean,
   duplicateSources: Schema.Number,
   sessions: Schema.Number,
   totalTokens: Schema.Number,
@@ -235,13 +236,15 @@ const UsageBreakdown = Schema.Struct({
     }),
   ),
   nextModelOffset: Schema.NullOr(NonNegativeInt),
-  periods: Schema.Array(
-    Schema.Struct({
-      ...Spend,
-      day: Schema.String,
-      hourStart: Schema.optionalKey(Schema.String),
-      byProvider: Schema.Array(Schema.Struct({ ...Spend, provider: UsageProviderKind })),
-    }),
+  periods: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...Spend,
+        day: Schema.String,
+        hourStart: Schema.optionalKey(Schema.String),
+        byProvider: Schema.Array(Schema.Struct({ ...Spend, provider: UsageProviderKind })),
+      }),
+    ),
   ),
 });
 const UsageReadTool = Tool.make("t3_usage_read", {

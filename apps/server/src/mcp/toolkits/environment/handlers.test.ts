@@ -23,6 +23,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -123,26 +124,51 @@ it.effect(
         },
       });
       expect(JSON.stringify(result)).not.toContain("private");
+      const again = (yield* toolkit
+        .handle("t3_usage_read", { history, providers: ["codex", "claude"], modelOffset: 50 })
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      expect(again).toMatchObject({ history: { partial: false }, breakdown: { models: [] } });
+      expect(again).not.toHaveProperty("breakdown.periods");
+      const older = (yield* toolkit
+        .handle("t3_usage_read", {
+          history: { ...history, sinceDay: UsageDay.make("2026-08-01") },
+          providers: ["codex"],
+        })
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      expect(older).toMatchObject({
+        history: { partial: true },
+        breakdown: { outsideRetention: true },
+      });
     }).pipe(
       Effect.provide(
         layerEnvironment({
           client: { ...client, linked: true },
           readSummary: (input) => {
-            expect(input).toEqual({ ...history, awaitRefresh: true });
-            return Effect.succeed({
+            expect(input).toEqual({
               ...history,
+              sinceDay: input.sinceDay,
+              awaitRefresh: true,
+              maxStaleMs: 60_000,
+            });
+            return Effect.succeed({
+              ...input,
               contractVersion: USAGE_CONTRACT_VERSION,
               readAt: "2026-12-08T00:00:00Z",
               scanDurationMs: 1,
               pricing: { status: "fresh", source: "private", fetchedAt: null, knownModels: 1 },
-              sources: (["codex", "pi"] as const).map((provider) => ({
+              sources: (["codex", "pi", "claude"] as const).map((provider) => ({
                 fingerprint: {
                   hostId: "private",
                   volumeId: "private",
                   resolvedHomePath: "private",
                   provider,
                 },
-                status: provider === "pi" ? ("partial" as const) : ("ok" as const),
+                status:
+                  provider === "claude"
+                    ? ("missing" as const)
+                    : provider === "pi"
+                      ? ("partial" as const)
+                      : ("ok" as const),
                 scannedFiles: 1,
                 skippedFiles: 0,
                 malformedRecords: 0,
@@ -175,6 +201,7 @@ it.effect(
           },
         }),
       ),
+      (run) => Effect.andThen(TestClock.setTime(Date.UTC(2026, 11, 8)), run),
     ),
 );
 it.effect("t3_usage_read rejects invalid ranges and filters before scanning", () =>
@@ -196,10 +223,15 @@ it.effect("t3_usage_read rejects invalid ranges and filters before scanning", ()
 it.effect("t3_usage_read refuses unlinked MCP clients before scanning", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
-    const result = (yield* toolkit
-      .handle("t3_usage_read", { history })
-      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
-    expect(result).toMatchObject({ code: "capability_denied" });
+    for (const target of [{}, { environmentId: EnvironmentId.make("peer") }]) {
+      const result = (yield* toolkit
+        .handle("t3_usage_read", { ...target, history })
+        .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+      expect(result).toMatchObject({
+        code: "capability_denied",
+        message: "Usage history requires a T3 agent or linked environment.",
+      });
+    }
   }).pipe(Effect.provide(layerEnvironment({ client }))),
 );
 it.effect("t3_usage_read sends an hourly day and redacts scan errors", () =>
@@ -498,11 +530,13 @@ const layerEnvironment = (
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId,
           requestNamespace: "provider:preferences",
-          thread: {
-            threadId,
-            providerSessionId: "provider:preferences",
-            providerInstanceId: ProviderInstanceId.make("codex"),
-          },
+          thread: overrides.client
+            ? undefined
+            : {
+                threadId,
+                providerSessionId: "provider:preferences",
+                providerInstanceId: ProviderInstanceId.make("codex"),
+              },
           client: overrides.client,
           capabilities: new Set(["orchestration" as const]),
           issuedAt: 0,

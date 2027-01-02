@@ -327,196 +327,227 @@ const access = Effect.gen(function* () {
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
-  t3_usage_read: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const {
-        scope,
-        descriptor: { environmentId, label },
-      } = yield* access;
-      const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-      const usageLimitSources = yield* (yield* UsageLimitSources.UsageLimitSources).current;
-      const now = yield* Clock.currentTimeMillis;
-      const presentations = new Map([
-        [
+  t3_usage_read: McpToolAccess.readsWithCallerCheck(
+    (input) =>
+      Effect.gen(function* () {
+        const { client } = yield* McpInvocationContext.McpInvocationContext;
+        if (input.history !== undefined && client !== undefined && !client.linked) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Usage history requires a T3 agent or linked environment.",
+          });
+        }
+      }),
+    (input) =>
+      Effect.gen(function* () {
+        const {
+          settings,
+          descriptor: { environmentId, label },
+        } = yield* access;
+        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const usageLimitSources = yield* (yield* UsageLimitSources.UsageLimitSources).current;
+        const now = yield* Clock.currentTimeMillis;
+        const presentations = new Map([
+          [
+            environmentId,
+            { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
+          ],
+        ]);
+        const accounts = collectLimitAccounts(presentations);
+        const limits = {
           environmentId,
-          { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
-        ],
-      ]);
-      const accounts = collectLimitAccounts(presentations);
-      const limits = {
-        environmentId,
-        readAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-        quotaSources: collectHttpQuotaSources(presentations).map(
-          ({ label, checkedAt, quotaAccounts }) => ({
-            label,
-            checkedAt,
-            accounts: (quotaAccounts ?? []).map(({ label, windows }) => ({ label, windows })),
-          }),
-        ),
-        pools: collectLimitPools(accounts, now).map((pool) => ({
-          driver: pool.driver,
-          accounts: pool.accounts.map(({ displayName, namedBy, limits }) => ({
-            displayName,
-            checkedAt: limits.checkedAt,
-            instanceId: namedBy?.instanceId ?? null,
-            windows: limits.windows,
-          })),
-          windows: displayLimitWindows(pool).map(
-            ({
-              id,
-              kind,
+          readAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+          quotaSources: collectHttpQuotaSources(presentations).map(
+            ({ label, checkedAt, quotaAccounts }) => ({
               label,
-              remainingPercent,
-              usedPercent,
-              pace,
-              paceRemainingPercent,
-              resets,
-            }) => ({
-              id,
-              kind,
-              label,
-              remainingPercent,
-              usedPercent,
-              pace,
-              paceRemainingPercent,
-              resets: resets.map(({ at, restoresPercent }) => ({
-                at: DateTime.formatIso(DateTime.makeUnsafe(at)),
-                restoresPercent,
-              })),
+              checkedAt,
+              accounts: (quotaAccounts ?? []).map(({ label, windows }) => ({ label, windows })),
             }),
           ),
-        })),
-      };
-      if (input.history === undefined) {
-        if (input.providers !== undefined || input.modelOffset !== undefined)
-          return yield* invalid("Providers and modelOffset require history.");
-        return limits;
-      }
-      if (scope.client !== undefined && !scope.client.linked) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: "Usage history requires a T3 agent or linked environment.",
-        });
-      }
-      const period: UsageSummaryInput =
-        input.history === "24h"
-          ? makeWindow(1, DateTime.toDateUtc(DateTime.makeUnsafe(now)), "hour")
-          : input.history;
-      const { sinceDay, untilDay, timeZone } = period;
-      const start = DateTime.make(sinceDay);
-      const end = DateTime.make(untilDay);
-      if (
-        Option.isNone(start) ||
-        Option.isNone(end) ||
-        DateTime.formatIsoDate(start.value) !== sinceDay ||
-        DateTime.formatIsoDate(end.value) !== untilDay ||
-        sinceDay > untilDay ||
-        DateTime.toEpochMillis(end.value) - DateTime.toEpochMillis(start.value) >= 366 * 86400000 ||
-        Option.isNone(DateTime.zoneMakeNamed(timeZone))
-      ) {
-        return yield* invalid(
-          "Use an inclusive range of 1 to 366 calendar days and an IANA time zone.",
+          pools: collectLimitPools(accounts, now).map((pool) => ({
+            driver: pool.driver,
+            accounts: pool.accounts.map(({ displayName, namedBy, limits }) => ({
+              displayName,
+              checkedAt: limits.checkedAt,
+              instanceId: namedBy?.instanceId ?? null,
+              windows: limits.windows,
+            })),
+            windows: displayLimitWindows(pool).map(
+              ({
+                id,
+                kind,
+                label,
+                remainingPercent,
+                usedPercent,
+                pace,
+                paceRemainingPercent,
+                resets,
+              }) => ({
+                id,
+                kind,
+                label,
+                remainingPercent,
+                usedPercent,
+                pace,
+                paceRemainingPercent,
+                resets: resets.map(({ at, restoresPercent }) => ({
+                  at: DateTime.formatIso(DateTime.makeUnsafe(at)),
+                  restoresPercent,
+                })),
+              }),
+            ),
+          })),
+        };
+        if (input.history === undefined) {
+          if (input.providers !== undefined || input.modelOffset !== undefined)
+            return yield* invalid("Providers and modelOffset require history.");
+          return limits;
+        }
+        const period: UsageSummaryInput =
+          input.history === "24h"
+            ? makeWindow(1, DateTime.toDateUtc(DateTime.makeUnsafe(now)), "hour")
+            : input.history;
+        const { sinceDay, untilDay, timeZone } = period;
+        const start = DateTime.make(sinceDay);
+        const end = DateTime.make(untilDay);
+        if (
+          Option.isNone(start) ||
+          Option.isNone(end) ||
+          DateTime.formatIsoDate(start.value) !== sinceDay ||
+          DateTime.formatIsoDate(end.value) !== untilDay ||
+          sinceDay > untilDay ||
+          DateTime.toEpochMillis(end.value) - DateTime.toEpochMillis(start.value) >=
+            366 * 86400000 ||
+          Option.isNone(DateTime.zoneMakeNamed(timeZone))
+        ) {
+          return yield* invalid(
+            "Use an inclusive range of 1 to 366 calendar days and an IANA time zone.",
+          );
+        }
+        const { usageHistoryRetentionDays } = yield* settings.getSettings.pipe(
+          Effect.mapError(unavailable),
         );
-      }
-      const summary = yield* (yield* UsageService.UsageService)
-        .readSummary({ ...period, awaitRefresh: true })
-        .pipe(Effect.mapError(unavailable));
-      const selected = new Set(input.providers);
-      const includes = (provider: UsageProviderKind) => !selected.size || selected.has(provider);
-      const sources = summary.sources.filter(({ fingerprint }) => includes(fingerprint.provider));
-      const accessRequired = (summary.accessRequests ?? [])
-        .map(({ provider }) => provider)
-        .filter(includes);
-      const environments = [
-        {
-          environmentId,
-          label,
-          summary: {
-            ...summary,
-            sources,
-            buckets: summary.buckets.filter(({ provider }) => includes(provider)),
-          },
-        },
-      ];
-      const merged = mergeUsage(environments, USAGE_CONTRACT_VERSION);
-      if (merged.contractMismatches.length) return yield* unavailable();
-      const spend = usageByComputer(environments, USAGE_CONTRACT_VERSION)[0]?.spend;
-      const {
-        costUsd,
-        records,
-        uncachedInputTokens,
-        cachedInputTokens,
-        cacheCreationTokens,
-        outputTokens,
-        categoryCost,
-        sessions,
-        totalTokens,
-        reasoningTokens,
-        speedCost,
-      } = merged;
-      const { cacheSavingsUsd, cacheSavingsStatus, ...costQuality } = merged.costQuality;
-      const offset = input.modelOffset ?? 0;
-      const next = offset + 50;
-      const periods = period.resolution === "hour" ? merged.hourly : merged.daily;
-      return {
-        ...limits,
-        history: {
-          environmentId,
-          sinceDay,
-          untilDay,
+        const startTime = DateTime.makeZonedUnsafe(period.sinceTime ?? sinceDay, {
           timeZone,
-          ...(period.sinceTime && period.untilTime
-            ? { sinceTime: period.sinceTime, untilTime: period.untilTime }
-            : {}),
-          providers: [...selected],
+          adjustForTimeZone: period.sinceTime === undefined,
+        });
+        const outsideRetention =
+          usageHistoryRetentionDays !== "unlimited" &&
+          DateTime.toEpochMillis(startTime) < now - usageHistoryRetentionDays * 86400000;
+        const summary = yield* (yield* UsageService.UsageService)
+          .readSummary({ ...period, awaitRefresh: true, maxStaleMs: 60_000 })
+          .pipe(Effect.mapError(unavailable));
+        const selected = new Set(input.providers);
+        const includes = (provider: UsageProviderKind) => !selected.size || selected.has(provider);
+        const sources = summary.sources.filter(({ fingerprint }) => includes(fingerprint.provider));
+        const accessRequired = (summary.accessRequests ?? [])
+          .map(({ provider }) => provider)
+          .filter(includes);
+        const environments = [
+          {
+            environmentId,
+            label,
+            summary: {
+              ...summary,
+              sources,
+              buckets: summary.buckets.filter(({ provider }) => includes(provider)),
+            },
+          },
+        ];
+        const merged = mergeUsage(environments, USAGE_CONTRACT_VERSION);
+        if (merged.contractMismatches.length) return yield* unavailable();
+        const spend = usageByComputer(environments, USAGE_CONTRACT_VERSION)[0]?.spend;
+        const {
           costUsd,
-          t3CostUsd: Array.from(spend?.values() ?? []).reduce((sum, row) => sum + row.t3Usd, 0),
           records,
-          unpricedRecords: merged.models.reduce((sum, row) => sum + row.unpricedRecords, 0),
           uncachedInputTokens,
           cachedInputTokens,
           cacheCreationTokens,
           outputTokens,
-          cacheSavingsUsd,
-          cacheSavingsStatus,
           categoryCost,
-          partial:
-            accessRequired.length > 0 ||
-            !sources.length ||
-            sources.some((s) => s.status !== "ok" || s.refreshing || s.malformedRecords > 0) ||
-            [...selected].some(
-              (provider) => !sources.some((s) => s.fingerprint.provider === provider),
-            ),
-        },
-        breakdown: {
-          readAt: summary.readAt,
-          pricing: summary.pricing.status,
-          sources: sources.map(({ fingerprint, status, malformedRecords, refreshing }) => ({
-            provider: fingerprint.provider,
-            status,
-            malformedRecords,
-            refreshing: refreshing ?? false,
-          })),
-          accessRequired,
-          duplicateSources: merged.duplicateSources.length,
           sessions,
           totalTokens,
           reasoningTokens,
           speedCost,
-          costQuality,
-          providers: merged.providers.map((row) => ({
-            ...row,
-            t3CostUsd: spend?.get(row.provider)?.t3Usd ?? 0,
-          })),
-          models: merged.models.slice(offset, next),
-          nextModelOffset: next < merged.models.length ? next : null,
-          periods: periods.map(({ byProvider, ...row }) => ({
-            ...row,
-            byProvider: Array.from(byProvider, ([provider, totals]) => ({ provider, ...totals })),
-          })),
-        },
-      };
-    }),
+        } = merged;
+        const { cacheSavingsUsd, cacheSavingsStatus, ...costQuality } = merged.costQuality;
+        const offset = input.modelOffset ?? 0;
+        const next = offset + 50;
+        const periods = period.resolution === "hour" ? merged.hourly : merged.daily;
+        return {
+          ...limits,
+          history: {
+            environmentId,
+            sinceDay,
+            untilDay,
+            timeZone,
+            ...(period.sinceTime && period.untilTime
+              ? { sinceTime: period.sinceTime, untilTime: period.untilTime }
+              : {}),
+            providers: [...selected],
+            costUsd,
+            t3CostUsd: Array.from(spend?.values() ?? []).reduce((sum, row) => sum + row.t3Usd, 0),
+            records,
+            unpricedRecords: merged.models.reduce((sum, row) => sum + row.unpricedRecords, 0),
+            uncachedInputTokens,
+            cachedInputTokens,
+            cacheCreationTokens,
+            outputTokens,
+            cacheSavingsUsd,
+            cacheSavingsStatus,
+            categoryCost,
+            partial:
+              outsideRetention ||
+              accessRequired.length > 0 ||
+              !sources.length ||
+              sources.some(
+                (s) =>
+                  s.status === "failed" ||
+                  s.status === "partial" ||
+                  s.refreshing ||
+                  s.malformedRecords > 0,
+              ) ||
+              [...selected].some(
+                (provider) => !sources.some((s) => s.fingerprint.provider === provider),
+              ),
+          },
+          breakdown: {
+            readAt: summary.readAt,
+            pricing: summary.pricing.status,
+            sources: sources.map(({ fingerprint, status, malformedRecords, refreshing }) => ({
+              provider: fingerprint.provider,
+              status,
+              malformedRecords,
+              refreshing: refreshing ?? false,
+            })),
+            accessRequired,
+            outsideRetention,
+            duplicateSources: merged.duplicateSources.length,
+            sessions,
+            totalTokens,
+            reasoningTokens,
+            speedCost,
+            costQuality,
+            providers: merged.providers.map((row) => ({
+              ...row,
+              t3CostUsd: spend?.get(row.provider)?.t3Usd ?? 0,
+            })),
+            models: merged.models.slice(offset, next),
+            nextModelOffset: next < merged.models.length ? next : null,
+            ...(offset === 0
+              ? {
+                  periods: periods.map(({ byProvider, ...row }) => ({
+                    ...row,
+                    byProvider: Array.from(byProvider, ([provider, totals]) => ({
+                      provider,
+                      ...totals,
+                    })),
+                  })),
+                }
+              : {}),
+          },
+        };
+      }),
   ),
   t3_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {

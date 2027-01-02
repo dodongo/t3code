@@ -183,6 +183,14 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
     () => Effect.void,
   );
 
+/** Check the same read permission at the origin before forwarding and at the destination. */
+export const readsWithCallerCheck = <P, A, E, R>(
+  check: (
+    params: P,
+  ) => Effect.Effect<void, OrchestratorMcpFailure, McpInvocationContext.McpInvocationContext>,
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) => declare((params: P) => check(params).pipe(Effect.flatMap(() => handle(params))), check);
+
 // Each of these reads holds one of the server's four SQLite readers for seconds on a large
 // database. A burst of agents reading history took every reader, and UI reads waited behind them.
 const historyReads = Semaphore.makeUnsafe(2);
