@@ -77,11 +77,37 @@ it.effect("environment preferences round-trip server settings without exposing c
       categories: {
         Maintenance: expect.arrayContaining(["agentFeedback"]),
         Providers: expect.arrayContaining(["idleCompaction"]),
+        Threads: expect.arrayContaining(["textGenerationModelSelection"]),
       },
       outsideSettings: expect.arrayContaining(["usagePriceOverrides"]),
     });
+    expect(listed).not.toMatchObject({
+      categories: { Providers: expect.arrayContaining(["textGenerationModelSelection"]) },
+    });
+    const models = (yield* toolkit
+      .handle("t3_settings_read", {
+        category: "Threads",
+        fields: ["defaultModelSelection", "fallbackModelSelection", "textGenerationModelSelection"],
+      })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(models).toEqual({
+      preferences: {
+        defaultModelSelection: DEFAULT_SERVER_SETTINGS.defaultModelSelection,
+        fallbackModelSelection: DEFAULT_SERVER_SETTINGS.fallbackModelSelection,
+        textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+      },
+      lockedPreferences: [],
+    });
+    const cleared = (yield* toolkit
+      .handle("t3_settings_update", {
+        category: "Threads",
+        defaultModelSelection: null,
+        fallbackModelSelection: null,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(cleared).toMatchObject({ defaultModelSelection: null, fallbackModelSelection: null });
     const wrongPage = (yield* toolkit
-      .handle("t3_settings_read", { category: "General", fields: ["agentFeedback"] })
+      .handle("t3_settings_read", { category: "Voice", fields: ["agentFeedback"] })
       .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
     expect(wrongPage).toMatchObject({ code: "invalid_request" });
     const rejected = (yield* toolkit

@@ -55,11 +55,7 @@ export function preferences(
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     ...Struct.pick(settings, preferenceKeys),
-    lockedPreferences: [
-      ...preferenceKeys,
-      "backgroundActivity",
-      "sourceControlWritingStyle",
-    ].filter((key) => isManagedSettingPath(policy, key)),
+    lockedPreferences: settingKeys.filter((key) => isManagedSettingPath(policy, key)),
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,

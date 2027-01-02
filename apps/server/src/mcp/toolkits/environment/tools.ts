@@ -33,7 +33,6 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const settingsCategories = {
-  General: ["defaultModelSelection", "fallbackModelSelection"],
   Voice: [
     "speechModelId",
     "speechAcceleration",
@@ -41,14 +40,11 @@ export const settingsCategories = {
     "speechProjectCustomWords",
     "speechPostProcessingModelSelection",
   ],
-  Providers: [
-    "autoUpdateProviders",
-    "idleCompaction",
-    "textGenerationModelSelection",
-    "favorites",
-    "providerModelPreferences",
-  ],
+  Providers: ["autoUpdateProviders", "idleCompaction", "favorites", "providerModelPreferences"],
   Threads: [
+    "defaultModelSelection",
+    "fallbackModelSelection",
+    "textGenerationModelSelection",
     "addProjectBaseDirectory",
     "ghqCloneLayout",
     "responseStreamingMode",
@@ -267,9 +263,7 @@ const SettingsUpdateTool = Tool.make("t3_settings_update", {
     category,
     ...Struct.pick(ServerSettingsPatch.fields, [
       ...editablePreferenceKeys,
-      "setModelFavorites",
-      "setModelsHidden",
-      "setProviderModelOrder",
+      ...Struct.keys(modelActions),
     ]),
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
