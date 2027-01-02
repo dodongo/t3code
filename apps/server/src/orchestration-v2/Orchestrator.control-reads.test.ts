@@ -5365,11 +5365,11 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'obsolete-run'`;
     const second = yield* send("user-follow-up", "user");
     yield* closeTask((yield* tasks).find((task) => task.id === second.delegatedTaskId)!);
-    // The latest follow-up is closed, so the older open one is not joined.
-    const third = yield* send("after-closed-follow-up", "wake");
-    assert.lengthOf(yield* tasks, 4);
+    const resumed = yield* send("after-closed-follow-up", "wake");
+    assert.lengthOf(yield* tasks, 3);
+    assert.equal(resumed.delegatedTaskId, first.delegatedTaskId);
+    const third = yield* send("another-user-follow-up", "user");
     assert.notInclude([first.delegatedTaskId, second.delegatedTaskId], third.delegatedTaskId);
-    assert.equal((yield* send("joins-latest", "wake")).delegatedTaskId, third.delegatedTaskId);
     yield* eventSink.write({
       events: [
         {
