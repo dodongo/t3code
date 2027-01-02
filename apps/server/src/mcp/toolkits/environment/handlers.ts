@@ -33,7 +33,14 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
-import { EnvironmentToolkit, preferenceKeys } from "./tools.ts";
+import {
+  EnvironmentToolkit,
+  preferenceKeys,
+  settingKeys,
+  settingsCategories,
+  outsideSettings,
+  modelActions,
+} from "./tools.ts";
 
 function cutInstructions(text: string, limit: number) {
   const kept = graphemePrefixByCodePoints(text, limit);
@@ -379,19 +386,49 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
-      const { descriptor, settings } = yield* access;
-      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      const { descriptor } = yield* access;
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
-        preferences: preferences(current, settings.managedPolicy),
         machine: yield* machine,
       };
     }),
   ),
-  t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
+  t3_settings_list: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const { settings } = yield* access;
+      return {
+        categories: settingsCategories,
+        outsideSettings,
+        modelActions,
+        lockedPreferences: settingKeys.filter((key) =>
+          isManagedSettingPath(settings.managedPolicy, key),
+        ),
+      };
+    }),
+  ),
+  t3_settings_read: McpToolAccess.reads(({ category, fields }) =>
+    Effect.gen(function* () {
+      const allowed = category === undefined ? settingKeys : settingsCategories[category];
+      const selected = allowed.filter((key) => fields === undefined || fields.includes(key));
+      if (!selected.length || fields?.some((field) => !selected.some((key) => key === field)))
+        return yield* invalid("Select supported settings within the requested category.");
+      const { settings } = yield* access;
+      const view = preferences(
+        yield* settings.getSettings.pipe(Effect.mapError(unavailable)),
+        settings.managedPolicy,
+      );
+      return {
+        preferences: Struct.pick(view, selected),
+        lockedPreferences: view.lockedPreferences.filter((key) =>
+          selected.some((field) => key === field),
+        ),
+      };
+    }),
+  ),
+  t3_settings_update: McpToolAccess.writesEnvironment(({ category, ...patch }, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -401,6 +438,12 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const { settings } = yield* access;
         if (Object.keys(patch).length === 0)
           return yield* invalid("Specify at least one supported preference.");
+        if (category !== undefined) {
+          const allowed: readonly string[] = settingsCategories[category];
+          const actions = new Map<string, string>(Object.entries(modelActions));
+          if (Object.keys(patch).some((key) => !allowed.includes(actions.get(key) ?? key)))
+            return yield* invalid("Update only settings within the requested category.");
+        }
         return preferences(
           yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
           settings.managedPolicy,

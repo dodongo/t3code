@@ -32,68 +32,92 @@ import {
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const editablePreferenceKeys = [
-  "environmentIcon",
-  "environmentName",
+export const settingsCategories = {
+  General: ["defaultModelSelection", "fallbackModelSelection"],
+  Voice: [
+    "speechModelId",
+    "speechAcceleration",
+    "speechModelUnloadTimeout",
+    "speechProjectCustomWords",
+    "speechPostProcessingModelSelection",
+  ],
+  Providers: [
+    "autoUpdateProviders",
+    "idleCompaction",
+    "textGenerationModelSelection",
+    "favorites",
+    "providerModelPreferences",
+  ],
+  Threads: [
+    "addProjectBaseDirectory",
+    "ghqCloneLayout",
+    "responseStreamingMode",
+    "sidebarAutoSettleAfterDays",
+    "sidebarAutoSettleKeepPullRequests",
+    "sidebarAutoSettleOnMerge",
+    "autoResumeLimitedThreads",
+    "snoozeLimitedThreads",
+    "snoozePresets",
+    "promptSuggestionsEnabled",
+    "threadTitleInstructions",
+  ],
+  "Source control & issues": [
+    "defaultAutoPull",
+    "removeAgentCreditsOnMerge",
+    "sourceControlWriterModelSelection",
+    "reviewGuidesEnabled",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "pullRequestMergeMethod",
+    "sourceControlWritingStyle",
+  ],
+  Environments: ["environmentIcon", "environmentName"],
+  Maintenance: [
+    "enableProviderUpdateChecks",
+    "continueThreadsAfterServerUpdate",
+    "keepAwakeWhileAgentsWork",
+    "agentFeedback",
+    "storageCleanup",
+    "backgroundActivity",
+  ],
+  Labs: [
+    "threadGroupsEnabled",
+    "workflowsEnabled",
+    "workflowSkippedRunsKept",
+    "backgroundCompactionEnabled",
+    "deleteOldToolCalls",
+  ],
+} as const;
+export const outsideSettings = [
   "defaultThreadEnvMode",
-  "newWorktreesStartFromOrigin",
-  "enableProviderUpdateChecks",
-  "autoUpdateProviders",
-  "continueThreadsAfterServerUpdate",
-  "keepAwakeWhileAgentsWork",
-  "defaultModelSelection",
-  "fallbackModelSelection",
-  "responseStreamingMode",
-  "agentFeedback",
-  "worktreeCleanup",
-  "storageCleanup",
-  "worktreesDirectory",
   "fastWorktreeCheckout",
+  "newWorktreesStartFromOrigin",
+  "worktreeCleanup",
+  "worktreesDirectory",
   "worktreeSubmodules",
-  "addProjectBaseDirectory",
-  "ghqCloneLayout",
-  "defaultAutoPull",
-  "speechModelId",
-  "speechAcceleration",
-  "speechModelUnloadTimeout",
-  "speechProjectCustomWords",
-  "speechPostProcessingModelSelection",
-  "sidebarAutoSettleAfterDays",
-  "sidebarAutoSettleKeepPullRequests",
-  "sidebarAutoSettleOnMerge",
-  "idleCompaction",
-  "autoResumeLimitedThreads",
-  "snoozeLimitedThreads",
-  "snoozePresets",
   "hiddenThreadTags",
   "hideTaggedThreads",
-  "threadGroupsEnabled",
-  "workflowsEnabled",
-  "workflowSkippedRunsKept",
-  "promptSuggestionsEnabled",
-  "backgroundCompactionEnabled",
-  "deleteOldToolCalls",
-  "textGenerationModelSelection",
-  "threadTitleInstructions",
   "branchNamingMode",
   "branchNamePrefix",
   "branchNameInstructions",
-  "removeAgentCreditsOnMerge",
-  "sourceControlWriterModelSelection",
-  "reviewGuidesEnabled",
-  "reviewGuideModelSelection",
-  "reviewGuideInstructions",
-  "pullRequestMergeMethod",
   "usageHistoryRetentionDays",
   "usagePriceOverrides",
   "usageModelAliases",
   "disabledSkills",
 ] as const;
-export const preferenceKeys = [
-  ...editablePreferenceKeys,
-  "favorites",
-  "providerModelPreferences",
-] as const;
+export const settingKeys = [...Object.values(settingsCategories).flat(), ...outsideSettings];
+export const preferenceKeys = settingKeys.filter(
+  (key) => key !== "backgroundActivity" && key !== "sourceControlWritingStyle",
+);
+const editablePreferenceKeys = preferenceKeys.filter(
+  (key) => key !== "favorites" && key !== "providerModelPreferences",
+);
+export const modelActions = {
+  setModelFavorites: "favorites",
+  setModelsHidden: "providerModelPreferences",
+  setProviderModelOrder: "providerModelPreferences",
+} as const;
+const category = Schema.optionalKey(Schema.Literals(Struct.keys(settingsCategories)));
 const PreferenceFields = {
   ...Struct.pick(ServerSettings.fields, preferenceKeys),
   lockedPreferences: Schema.Array(Schema.String),
@@ -190,26 +214,57 @@ const UsageReadTool = Tool.make("t3_usage_read", {
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read server settings, managed locks, identity and machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
+    "Read identity and machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
     serverVersion: Schema.String,
     platform: ExecutionEnvironmentDescriptor.fields.platform,
-    preferences: Schema.Struct(PreferenceFields),
+
     /** Absent from older servers. */
     machine: Schema.optionalKey(Machine),
   }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
+const SettingsListTool = Tool.make("t3_settings_list", {
   ...shared,
   description:
-    "Update server settings, not device preferences. Omit unchanged keys. Arrays replace. Requires a live full-access or default caller.",
+    "Discover server settings by desktop Settings page, fields outside visible pages, model write actions and managed locks. Live quotas: t3_usage_read.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: Schema.Struct({
+    categories: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+    outsideSettings: Schema.Array(Schema.String),
+    modelActions: Schema.Record(Schema.String, Schema.String),
+    lockedPreferences: Schema.Array(Schema.String),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const SettingsReadTool = Tool.make("t3_settings_read", {
+  ...shared,
+  description:
+    "Read server settings. Filter by page or field names from t3_settings_list. Omit both for all.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    category,
+    fields: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
+  success: Schema.Struct({
+    preferences: Schema.Record(Schema.String, Schema.Unknown),
+    lockedPreferences: Schema.Array(Schema.String),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const SettingsUpdateTool = Tool.make("t3_settings_update", {
+  ...shared,
+  description:
+    "Update server settings, not device preferences. Optional category restricts changes to one page. Omit unchanged keys. Arrays replace. Requires a live full-access or default caller.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    category,
     ...Struct.pick(ServerSettingsPatch.fields, [
       ...editablePreferenceKeys,
       "setModelFavorites",
@@ -279,7 +334,9 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
 export const EnvironmentToolkit = Toolkit.make(
   UsageReadTool,
   EnvironmentReadTool,
-  EnvironmentPreferencesTool,
+  SettingsListTool,
+  SettingsReadTool,
+  SettingsUpdateTool,
   McpServersReadTool,
   McpServerUpdateTool,
 );

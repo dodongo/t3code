@@ -70,8 +70,26 @@ it.effect("t3_usage_read returns pooled quotas without credential identifiers", 
 it.effect("environment preferences round-trip server settings without exposing credentials", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
+    const listed = (yield* toolkit
+      .handle("t3_settings_list", {})
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(listed).toMatchObject({
+      categories: {
+        Maintenance: expect.arrayContaining(["agentFeedback"]),
+        Providers: expect.arrayContaining(["idleCompaction"]),
+      },
+      outsideSettings: expect.arrayContaining(["usagePriceOverrides"]),
+    });
+    const wrongPage = (yield* toolkit
+      .handle("t3_settings_read", { category: "General", fields: ["agentFeedback"] })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(wrongPage).toMatchObject({ code: "invalid_request" });
+    const rejected = (yield* toolkit
+      .handle("t3_settings_update", { category: "Voice", branchNamePrefix: "wrong" })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(rejected).toMatchObject({ code: "invalid_request" });
     const updated = (yield* toolkit
-      .handle("t3_environment_preferences_update", {
+      .handle("t3_settings_update", {
         setModelsHidden: [
           { provider: ProviderInstanceId.make("codex"), model: "second", hidden: true },
         ],
@@ -102,6 +120,13 @@ it.effect("environment preferences round-trip server settings without exposing c
       yield* (yield* Settings.ServerSettingsService).getSettings,
     );
     expect(read).toEqual(updated);
+    const filtered = (yield* toolkit
+      .handle("t3_settings_read", { category: "Maintenance", fields: ["storageCleanup"] })
+      .pipe(Stream.unwrap, Stream.runCollect)).at(-1)?.result;
+    expect(filtered).toEqual({
+      preferences: { storageCleanup: read.storageCleanup },
+      lockedPreferences: [],
+    });
     expect(JSON.stringify(read)).not.toContain("private-token");
     expect(updated).not.toHaveProperty("cloudSpeechCredentials");
     expect(updated).not.toHaveProperty("requireConnectDeviceApproval");

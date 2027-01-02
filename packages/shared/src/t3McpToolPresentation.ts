@@ -447,10 +447,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
   t3_usage_read: tool(["Read", "Reading", "Read", "usage limits"], "environment-read"),
-  t3_environment_read: tool(
-    ["Read", "Reading", "Read", "environment preferences"],
-    "environment-read",
-  ),
+  t3_environment_read: tool(["Read", "Reading", "Read", "environment"], "environment-read"),
   t3_thread_handoff: tool(
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],
     "thread-update",
@@ -467,7 +464,9 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Forget", "Forgetting", "Forgot", "a linked environment"],
     "environment-unlink",
   ),
-  t3_environment_preferences_update: tool(
+  t3_settings_list: tool(["List", "Listing", "Listed", "settings"], "environment-read"),
+  t3_settings_read: tool(["Read", "Reading", "Read", "settings"], "environment-read"),
+  t3_settings_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
