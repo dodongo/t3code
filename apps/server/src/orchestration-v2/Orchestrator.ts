@@ -290,6 +290,7 @@ import {
   type ProjectionRecords,
   type ProjectionCheckpointContext,
   type OlderSettledThreadsListing,
+  type ActiveThreadGroup,
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
   type ActiveThreadPage,
@@ -871,6 +872,10 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly countThreads: () => Effect.Effect<number, OrchestratorV2Error>;
+  readonly listActiveThreadGroups: () => Effect.Effect<
+    ReadonlyArray<ActiveThreadGroup>,
+    OrchestratorV2Error
+  >;
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
     OrchestratorV2Error
@@ -23330,6 +23335,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     countThreads: Effect.fn("OrchestratorV2.countThreads")(function () {
       return projectionStore.countThreads().pipe(Effect.mapError(shellProjectionError));
+    }),
+    listActiveThreadGroups: Effect.fn("OrchestratorV2.listActiveThreadGroups")(function () {
+      return projectionStore.listActiveThreadGroups().pipe(Effect.mapError(shellProjectionError));
     }),
     listActiveShellIndex: Effect.fn("OrchestratorV2.listActiveShellIndex")(function () {
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));

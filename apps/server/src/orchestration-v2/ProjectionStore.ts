@@ -75,6 +75,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ShellThreadStatus,
+  ThreadGroup,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -861,6 +862,12 @@ export interface ShellSnapshotOptions {
   readonly groupId?: string;
 }
 
+export interface ActiveThreadGroup {
+  readonly group: ThreadGroup;
+  readonly projectIds: ReadonlyArray<ProjectId>;
+  readonly threadCount: number;
+}
+
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
 export interface ActiveShellIndexEntry extends Pick<
   OrchestrationV2ThreadShell,
@@ -1065,6 +1072,10 @@ export interface ProjectionStoreV2Shape {
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
+  readonly listActiveThreadGroups: () => Effect.Effect<
+    ReadonlyArray<ActiveThreadGroup>,
+    ProjectionStoreV2Error
+  >;
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
     ProjectionStoreV2Error
@@ -15125,6 +15136,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
+    const decodeGroup = Schema.decodeUnknownEffect(Schema.fromJsonString(ThreadGroup));
+    const listActiveThreadGroups = Effect.fn("ProjectionStore.listActiveThreadGroups")(
+      function* () {
+        const rows = yield* sql<{ group_id: string; group_json: string; project_id: string }>`
+        SELECT ${indexedField("$.group.id")} AS group_id, json_extract(t.payload_json, '$.group') AS group_json, t.project_id
+        FROM orchestration_v2_projection_threads t INDEXED BY orchestration_v2_projection_threads_active_group_idx
+        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND ${indexedField("$.group.id")} IS NOT NULL
+        ORDER BY t.updated_at DESC, t.thread_id ASC
+      `;
+        const groups: ActiveThreadGroup[] = [];
+        for (const members of Map.groupBy(rows, (row) => row.group_id).values()) {
+          groups.push({
+            group: yield* decodeGroup(members[0]!.group_json),
+            threadCount: members.length,
+            projectIds: [...new Set(members.map((member) => ProjectId.make(member.project_id)))],
+          });
+        }
+        return groups;
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
       const rows = yield* sql<{
         readonly thread_id: string;
@@ -15638,6 +15671,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ),
       countThreads: readOnReader(countThreads),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
+      listActiveThreadGroups: readOnReader(listActiveThreadGroups),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       listActiveThreadPage: readOnReader(listActiveThreadPage),

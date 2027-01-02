@@ -3535,6 +3535,39 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "lists active groups across projects through the group index without reading shells",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      for (const [index, name] of ["Old", "New", "Archived", "Loose"].entries()) {
+        const at = DateTime.add(now, { seconds: index });
+        const thread = makeThread(ThreadId.make(`thread:${name}`), at, {
+          projectId: ProjectId.make(`project:${name}`),
+          ...(name === "Loose" ? {} : { group: { id: "review", name } }),
+          archivedAt: name === "Archived" ? at : null,
+        });
+        yield* store.apply(threadCreatedEvent(`event:${name}`, thread, at));
+      }
+      const traced = traceSqlStatements();
+      const groups = yield* store.listActiveThreadGroups().pipe(Effect.withTracer(traced.tracer));
+      assert.deepEqual(groups, [
+        {
+          group: { id: "review", name: "New" },
+          threadCount: 2,
+          projectIds: [ProjectId.make("project:New"), ProjectId.make("project:Old")],
+        },
+      ]);
+      const queries = traced.statements.filter((query) =>
+        query.includes("FROM orchestration_v2_projection_threads"),
+      );
+      assert.lengthOf(queries, 1);
+      assert.include(queries[0]!, "orchestration_v2_projection_threads_active_group_idx");
+      assert.notInclude(queries[0]!, "latest_run_stop_requested");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

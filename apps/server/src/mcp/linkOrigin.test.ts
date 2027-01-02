@@ -580,8 +580,8 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
-      const groups = () =>
-        call(agent(true), "t3_thread_group_list", {}).pipe(
+      const groups = (scope = agent(true)) =>
+        call(scope, "t3_thread_group_list", {}).pipe(
           Effect.map((result) => result.structuredContent),
         );
       assert.deepEqual(yield* groups(), { groups: [] });
@@ -599,10 +599,17 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
             group,
             groupPinned: false,
             threadCount: 3,
-            projectIds: [(yield* projections.getThreadShell(parent))!.projectId],
+            projectIds: [projectId],
           },
         ],
       });
+
+      assert.deepEqual(
+        yield* groups({ ...agent(true), pinnedThreadGroupIds: new Set([group!.id]) }),
+        {
+          groups: [{ group, groupPinned: true, threadCount: 3, projectIds: [projectId] }],
+        },
+      );
 
       // A retry groups nothing: not a thread launched while off, nor one the user took out.
       assert.equal(yield* launch(agent(true), "Launched while off", offRetry), ungrouped);
