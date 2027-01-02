@@ -9,6 +9,7 @@ import type {
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -224,6 +225,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         lastRunError: task.lastRunError,
         runCount: task.runCount,
         nextRunAt: task.nextRunAt,
+      };
+    }),
+  ),
+  t3_thread_group_list: McpToolAccess.readsHistory(() =>
+    Effect.gen(function* () {
+      yield* threadGroupsOn;
+      const { scope, threads } = yield* readCaller();
+      const snapshot = yield* threads
+        .getShellSnapshot({ location: "active" })
+        .pipe(Effect.mapError(unavailable));
+      const grouped = snapshot.threads.flatMap(({ group, projectId, updatedAt }) =>
+        group ? [{ group, projectId, updatedAt }] : [],
+      );
+      grouped.sort(
+        (a, b) =>
+          DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt) ||
+          a.group.id.localeCompare(b.group.id),
+      );
+      return {
+        groups: Array.from(
+          Map.groupBy(grouped, (entry) => entry.group.id),
+          ([id, members]) => ({
+            group: members[0]!.group,
+            groupPinned: scope.pinnedThreadGroupIds?.has(id) === true,
+            threadCount: members.length,
+            projectIds: [...new Set(members.map((member) => member.projectId))],
+          }),
+        ),
       };
     }),
   ),

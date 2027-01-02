@@ -93,6 +93,29 @@ const commandTool = {
     SecureRandom.SecureRandom,
   ],
 };
+const ThreadGroupListTool = Tool.make("t3_thread_group_list", {
+  ...commandTool,
+  description:
+    "List groups across projects on one machine, counting non-archived threads including subagents. Match group ids across machines. If metadata differs, newest member wins.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: Schema.Struct({
+    groups: Schema.Array(
+      Schema.Struct({
+        group: ThreadGroup,
+        groupPinned: Schema.Boolean,
+        threadCount: PositiveInt,
+        projectIds: Schema.Array(ProjectId),
+      }),
+    ),
+  }),
+})
+  .annotate(Tool.Title, "List thread groups")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Strict, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
+
 // Its own tool, so a machine with Labs → Thread groups off advertises nothing about groups.
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
@@ -276,6 +299,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadOrganizeTool,
+  ThreadGroupListTool,
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,

@@ -441,6 +441,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Move", "Moving", "Requested a move of", "threads to a project"],
     "thread-organize",
   ),
+  t3_thread_group_list: tool(["List", "Listing", "Listed", "thread groups"], "thread-organize"),
   t3_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),

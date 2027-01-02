@@ -580,6 +580,11 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
+      const groups = () =>
+        call(agent(true), "t3_thread_group_list", {}).pipe(
+          Effect.map((result) => result.structuredContent),
+        );
+      assert.deepEqual(yield* groups(), { groups: [] });
       const retry = { clientRequestId: "first-worker" };
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
@@ -587,6 +592,17 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(first), group);
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
+
+      assert.deepEqual(yield* groups(), {
+        groups: [
+          {
+            group,
+            groupPinned: false,
+            threadCount: 3,
+            projectIds: [(yield* projections.getThreadShell(parent))!.projectId],
+          },
+        ],
+      });
 
       // A retry groups nothing: not a thread launched while off, nor one the user took out.
       assert.equal(yield* launch(agent(true), "Launched while off", offRetry), ungrouped);
